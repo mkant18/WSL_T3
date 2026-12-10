@@ -1,0 +1,18 @@
+{
+  "_fixture": true,
+  "full_name": "microsoft/markitdown",
+  "description": "Python tool for converting files and office documents to Markdown.",
+  "stars": 60000,
+  "language": "Python",
+  "topics": [
+    "markdown",
+    "llm",
+    "pdf",
+    "mcp",
+    "python"
+  ],
+  "license": "MIT",
+  "pushed_at": "2026-11-28",
+  "archived": false,
+  "readme": "MarkItDown is a lightweight Python utility for converting various files to Markdown for use with LLMs and related text analysis pipelines. It supports PDF, PowerPoint, Word, Excel, images (EXIF and OCR), audio, HTML, CSV, JSON, XML and ZIP files. Unlike textract, it preserves document structure such as headings, lists, tables and links. Installation: pip install 'markitdown[all]'. Command line: markitdown path-to-file.pdf. An MCP server package, markitdown-mcp, exposes the converter to LLM applications such as Claude Desktop. Optional plugins add OCR."
+}

@@ -1,0 +1,19 @@
+[project]
+name = "wsl-t3"
+version = "0.1.0"
+description = "Reel-to-Harness Intelligence Engine: zero-token acquisition, <=3k-token judgement"
+requires-python = ">=3.11"
+dependencies = ["pyyaml>=6", "yt-dlp", "tiktoken>=0.9", "rapidocr-onnxruntime>=1.3"]
+
+[project.optional-dependencies]
+gpu = ["faster-whisper>=1.1"]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[project.scripts]
+wsl-t3 = "wsl_t3.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"

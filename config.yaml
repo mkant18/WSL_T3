@@ -1,0 +1,50 @@
+# WSL_T3 config. Paths are read-only inputs except state/ and staged/.
+paths:
+  projects_root: ~/dev
+  skills_dirs: [~/.agents/skills]
+  skill_index: ~/.agents/skill-index.json
+  skill_sync: ~/.agents/skillsync.json
+  claude_dir: ~/.claude
+  claude_json: ~/.claude.json
+  t3_dir: ~/.t3
+  skill_install_dir: ~/.agents/skills   # canonical home; doctor --install-skill links repo skill here
+  skill_hosts:                          # per-agent links -> canonical home (opt-in)
+    - ~/.claude/skills
+    - ~/.codex/skills
+    - ~/.pi/agent/skills
+    - ~/.hermes/skills/productivity
+  state_dir: state                      # relative to repo
+  staged_dir: staged                    # relative to repo
+
+manifest:
+  max_tokens: 800
+  max_projects: 8
+  project_allowlist: []                 # empty = top-N by git recency
+  project_exclude: [wsl_t3, _zotero-research]
+
+acquire:
+  cookies_browser: ""                   # anonymous works for public Reels/carousels; see README "Instagram login"
+  cookies_file: ~/.config/wsl_t3/cookies.txt   # optional Netscape cookies.txt, used only if anonymous fails
+  whisper_model: small
+  whisper_device: auto                  # auto|cuda|cpu
+  caption_min_words: 120                # skip whisper when caption alone is this rich
+
+llm:
+  backend: auto                         # auto = anthropic if ANTHROPIC_API_KEY else heuristic
+  model: claude-haiku-5-5
+  max_input_tokens: 3000
+  output_cap: 400
+  budget: {system: 450, manifest: 800, digest: 900, repos: 600}
+
+notion:
+  via: nsb                              # existing nsb CLI; token from Doppler
+  wrapper: [doppler, run, -p, notion-second-brain, -c, dev, --]
+  env: {NSB_TRUST: full, NSB_AGENT: claude-code}   # nsb refuses writes in its default read tier
+  write_skips: false
+  kind: tool                            # nsb note kind (patterns use pattern_kind)
+  pattern_kind: idea
+  tag: wsl-t3                           # plus one tag per verdict
+  status_map: {upgrade_harness: Draft, apply_project: Draft, park: Parked, skip: Declined}   # nsb NOTES_STATUS values
+  confidence: {high: 70, medium: 40}    # fit >= high -> high, >= medium -> medium, else low
+  categories: [Repo, Skill, MCP Server, CLI Tool, Workflow Pattern, Other]
+  statuses: {upgrade_harness: Draft, apply_project: Draft, park: Parked, skip: Declined}
