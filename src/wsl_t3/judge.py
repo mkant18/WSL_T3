@@ -1,4 +1,4 @@
-"""Batched judging: ONE prompt (<=3,000 input tokens TOTAL per reel) scores every unseen item. Backends: anthropic | heuristic | mock."""
+"""Batched judging: ONE prompt (<=3,000 input tokens TOTAL per reel) scores every unseen item. Backends: anthropic | openrouter | openai | openai_compat | heuristic | mock | replay."""
 import json
 import os
 import re
@@ -204,14 +204,74 @@ def heuristic(manifest, r):
 
 
 # ---------------------------------------------------------------- LLM backend
-def anthropic(cfg, packet):
-    body = {"model": cfg["llm"]["model"], "max_tokens": cfg["llm"]["output_cap"], "system": packet["system"],
-            "messages": [{"role": "user", "content": packet["user"]}]}
-    req = urllib.request.Request("https://api.anthropic.com/v1/messages", json.dumps(body).encode(),
-                                 {"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01", "content-type": "application/json"})
-    r = json.load(urllib.request.urlopen(req, timeout=90))
-    txt = "".join(b.get("text", "") for b in r["content"])
-    return json.loads(re.search(r"\[.*\]", txt, re.S).group(0)), r["usage"]["input_tokens"]
+PRESETS = {  # name -> wire protocol, endpoint, default model, key env var
+    "anthropic": {"proto": "anthropic", "base_url": "https://api.anthropic.com/v1", "model": "claude-haiku-5-5", "key_env": "ANTHROPIC_API_KEY"},
+    "openrouter": {"proto": "openai", "base_url": "https://openrouter.ai/api/v1", "model": "anthropic/claude-haiku-5-5", "key_env": "OPENROUTER_API_KEY"},
+    "openai": {"proto": "openai", "base_url": "https://api.openai.com/v1", "model": "gpt-5-mini", "key_env": "OPENAI_API_KEY"},
+    "openai_compat": {"proto": "openai", "base_url": "http://localhost:11434/v1", "model": "", "key_env": ""},  # Ollama/Together/vLLM: set llm.base_url + model
+}
+AUTO_ORDER = ("openrouter", "anthropic")  # first with a key wins; else heuristic
+OFFLINE = ("heuristic", "mock", "replay")
+
+
+def resolve(cfg, backend=None):
+    """-> {name, proto, base_url, model, key_env, key} for an LLM backend, or {name} for heuristic/mock/replay.
+    An explicitly chosen backend (config llm.backend or the CLI, if it equals config) takes llm.base_url/model/api_key_env over the preset.
+    An auto-picked backend takes only llm.model: base_url/api_key_env would send a provider key to an arbitrary endpoint."""
+    L = cfg["llm"]
+    backend = None if backend == "auto" else backend  # CLI "auto" = defer to config
+    want = backend or L.get("backend") or "auto"
+    auto_picked = want == "auto"
+    if auto_picked:
+        want = next((n for n in AUTO_ORDER if os.environ.get(PRESETS[n]["key_env"])), "heuristic")
+    own = not auto_picked and want == (L.get("backend") or "auto")
+    if want in OFFLINE:
+        return {"name": want}
+    if want not in PRESETS:
+        raise ValueError(f"unknown judge backend {want!r}; choose from {sorted(PRESETS) + list(OFFLINE) + ['auto']}")
+    b = dict(PRESETS[want], name=want)
+    if own:
+        for k, ck in (("base_url", "base_url"), ("model", "model"), ("key_env", "api_key_env")):
+            if L.get(ck):
+                b[k] = L[ck]
+    elif auto_picked and L.get("model"):
+        b["model"] = L["model"]
+    b["key"] = os.environ.get(b["key_env"], "") if b["key_env"] else ""
+    return b
+
+
+def _post(url, body, headers):
+    req = urllib.request.Request(url, json.dumps(body).encode(), {"content-type": "application/json", **headers})
+    return json.load(urllib.request.urlopen(req, timeout=90))
+
+
+def _array(txt):
+    return json.loads(re.search(r"\[.*\]", txt, re.S).group(0))
+
+
+def call_anthropic(b, cfg, packet):
+    r = _post(b["base_url"].rstrip("/") + "/messages", {"model": b["model"], "max_tokens": cfg["llm"]["output_cap"], "system": packet["system"],
+              "messages": [{"role": "user", "content": packet["user"]}]}, {"x-api-key": b["key"], "anthropic-version": "2023-06-01"})
+    return _array("".join(x.get("text", "") for x in r["content"])), r["usage"]["input_tokens"]
+
+
+def call_openai(b, cfg, packet):
+    body = {"model": b["model"], "messages": [{"role": "system", "content": packet["system"]}, {"role": "user", "content": packet["user"]}]}
+    if b["name"] == "openai":  # real OpenAI gpt-5 models reject max_tokens and temperature
+        body["max_completion_tokens"] = cfg["llm"]["output_cap"]
+    else:
+        body.update(max_tokens=cfg["llm"]["output_cap"], temperature=0)
+    r = _post(b["base_url"].rstrip("/") + "/chat/completions", body,
+              {"authorization": "Bearer " + b["key"]} if b["key"] else {})
+    return _array(r["choices"][0]["message"]["content"] or ""), (r.get("usage") or {}).get("prompt_tokens", packet["total"])
+
+
+def call_replay(cfg, packet):
+    """Canned judge reply (JSON array keyed by row id) from WSL_T3_REPLAY or llm.replay: exercises LLM parsing/validation offline."""
+    return json.loads(open(os.environ.get("WSL_T3_REPLAY") or cfg["llm"]["replay"]).read()), 0
+
+
+CALLS = {"anthropic": call_anthropic, "openai": call_openai}
 
 
 def validate(v, cfg, primary=""):
@@ -240,25 +300,40 @@ def judge(cfg, backend, packet, manifest, rows):
     """rows = unseen items. Returns ({item_key: verdict}, llm_tokens_billed, backend_used)."""
     if not rows:
         return {}, 0, "none"
-    if backend == "auto":
-        backend = "anthropic" if os.environ.get("ANTHROPIC_API_KEY") else "heuristic"
-    out, billed, used = {}, 0, backend
-    if backend == "anthropic":
-        try:
-            arr, billed = anthropic(cfg, packet)
-            by_id = {int(x.get("i", -1)): x for x in arr if isinstance(x, dict)}
-            for r in rows:
-                try:
-                    out[r["item"]["key"]] = validate(by_id[r["id"]], cfg, r["item"]["name"])
-                except Exception:
-                    pass  # missing/invalid row -> heuristic below
-        except Exception as e:
-            used = f"heuristic (anthropic failed: {type(e).__name__})"
+    try:
+        b = resolve(cfg, backend)
+    except ValueError:  # bad backend name must not crash ingest: heuristic for every row
+        b = {"name": "heuristic"}
+        bad_backend = True
+    else:
+        bad_backend = False
+    name = b["name"]
+    out, billed, used = {}, 0, name
+    if bad_backend:
+        used = "heuristic (invalid backend)"
+    arr = None
+    try:
+        if name == "replay":
+            arr, billed = call_replay(cfg, packet)
+        elif name not in OFFLINE:
+            if b["key_env"] and not b["key"]:
+                raise KeyError(b["key_env"] + " unset")
+            arr, billed = CALLS[b["proto"]](b, cfg, packet)
+            used = f"{name}:{b['model']}"
+    except Exception as e:
+        used = f"heuristic ({name} failed: {type(e).__name__})"
+    if arr is not None:
+        by_id = {int(x.get("i", -1)): x for x in arr if isinstance(x, dict)}
+        for r in rows:
+            try:
+                out[r["item"]["key"]] = validate(by_id[r["id"]], cfg, r["item"]["name"])
+            except Exception:
+                pass  # missing/invalid row -> heuristic below
     for r in rows:
         if r["item"]["key"] not in out:
             out[r["item"]["key"]] = validate(heuristic(manifest, r), cfg, r["item"]["name"])
-            if backend == "anthropic" and used == "anthropic":
+            if arr is not None:
                 out[r["item"]["key"]]["summary"] += " [heuristic fallback for this row]"
-    if backend == "mock":
+    if name == "mock":
         billed = packet["total"]
     return out, billed, used

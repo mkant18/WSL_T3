@@ -18,7 +18,7 @@ assert t<=3000 and d['tokens']['manifest']<=800, 'BUDGET FAIL'
 if '$f'=='ten_items': assert d['tokens']['rows']==10, '10-item reel must be ONE prompt with 10 rows'"
 done
 echo "tokenizer: $(uv run --quiet python -c 'from wsl_t3 import tokens; print(tokens.method())')"
-[ -n "${ANTHROPIC_API_KEY:-}" ] && echo "(exact count_tokens available: set)" || echo "(ANTHROPIC_API_KEY unset: counts are tiktoken estimates, not Claude-exact; heuristic judge in use)"
+echo "judge backend: $(uv run --quiet python -c 'from wsl_t3 import config, judge; b=judge.resolve(config.load()); print(b["name"], b.get("model",""))') (counts are tiktoken estimates, not model-exact)"
 
 hr "2. DUPLICATE PROOF (wall-clock incl. interpreter start)"
 for f in markitdown changelog_skill multi_items ten_items; do
