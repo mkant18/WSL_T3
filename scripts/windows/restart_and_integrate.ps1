@@ -11,7 +11,7 @@ if (-not $Repo) {
   else { throw "Pass -Repo /home/<you>/dev/wsl_t3 (could not infer it from $PSScriptRoot)" }
 }
 function W($cmd) { wsl.exe -d $Distro --cd $Repo -- bash -lc $cmd; if ($LASTEXITCODE -ne 0) { throw "failed (exit $LASTEXITCODE): $cmd" } }
-Write-Host "== 1/3 integrate ($Distro:$Repo)"
+Write-Host "== 1/3 integrate (${Distro}:$Repo)"
 W "bash scripts/post_merge_setup.sh $(if ($DryRun) { '--dry-run' })"
 if ($DryRun) { Write-Host 'dry run: not restarting WSL'; exit 0 }
 Write-Host '== 2/3 restarting WSL'
