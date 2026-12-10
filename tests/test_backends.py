@@ -119,3 +119,37 @@ def test_doctor_reports_backend(cfg, monkeypatch):
 def test_cli_accepts_all_backends():
     for b in ("openrouter", "openai", "openai_compat", "anthropic", "heuristic", "mock", "replay"):
         assert b in cli.judge.PRESETS or b in cli.judge.OFFLINE
+
+
+def test_auto_never_sends_key_or_url_to_custom_endpoint(cfg, monkeypatch):
+    cfg["llm"].update(backend="auto", base_url="https://api.together.xyz/v1", api_key_env="TOGETHER_API_KEY", model="")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "ak")
+    b = judge.resolve(cfg)
+    assert b["name"] == "anthropic" and b["base_url"] == "https://api.anthropic.com/v1"
+    assert b["key_env"] == "ANTHROPIC_API_KEY" and b["key"] == "ak"
+    cfg["llm"]["model"] = "claude-x"  # auto-picked backends still honour llm.model
+    assert judge.resolve(cfg)["model"] == "claude-x"
+
+
+@pytest.mark.parametrize("name", ["openai", "openai_compat"])
+def test_openai_body_keys_by_backend(cfg, server, monkeypatch, name):
+    cfg["llm"].update(backend=name, base_url=server, model="m")
+    monkeypatch.setenv("OPENAI_API_KEY", "ok")  # used by the openai preset only
+    _H.reply = {"choices": [{"message": {"content": V}}], "usage": {"prompt_tokens": 5}}
+    judge.judge(cfg, None, PACKET, "", [ROW])
+    body = _H.seen[-1][2]
+    if name == "openai":
+        assert body["max_completion_tokens"] == cfg["llm"]["output_cap"]
+        assert "max_tokens" not in body and "temperature" not in body
+    else:
+        assert body["max_tokens"] == cfg["llm"]["output_cap"] and body["temperature"] == 0
+        assert "max_completion_tokens" not in body
+
+
+def test_invalid_backend_falls_back_to_heuristic(cfg):
+    out, billed, used = judge.judge(cfg, "nope", PACKET, "", [ROW])
+    assert "repo:a/b" in out and used == "heuristic (invalid backend)" and billed == 0
+    cfg["llm"]["backend"] = "bogus"
+    assert judge.judge(cfg, None, PACKET, "", [ROW])[2] == "heuristic (invalid backend)"
+    with pytest.raises(ValueError):
+        judge.resolve(cfg, "nope")
