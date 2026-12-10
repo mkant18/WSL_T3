@@ -18,4 +18,4 @@ https://www.etsy.com/
 https://www.imdb.com/chart/top/
 https://www.tripadvisor.com/
 https://news.ycombinator.com/
-https://example.com/
+https://en.wikipedia.org/wiki/Web_scraping

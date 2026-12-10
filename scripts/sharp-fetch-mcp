@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Tier 0: fetch-only MCP, no Docker, no daemon, no venv in the repo (uv caches curl_cffi + lxml). Idle cost = 0 (process lives with the session).
+set -euo pipefail
+exec uv run --quiet --no-project --with curl_cffi --with lxml python "$(dirname "$0")/../vendor/sharp-fetch/mcp_shim.py"

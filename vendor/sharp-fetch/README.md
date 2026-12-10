@@ -1,0 +1,1 @@
+fetch.py: unmodified copy of src/fetch.py from github.com/Belluxx/sharp-search (MIT, (c) 2026 Belluxx), tag 1.2.1 era. mcp_shim.py: ours, ~20 lines, exposes only the `fetch` tool over stdio. The optional compiled Deno `challenge` binary is NOT used (measured: 16/20 pages without it).
