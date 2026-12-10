@@ -7,7 +7,7 @@ description: Use when the user pastes an Instagram Reel/post URL (instagram.com/
 
 Never download, transcribe, or read repos yourself; the CLI does it at zero LLM tokens.
 
-1. Run: `wsl-t3 ingest <url> --prepare` (from `~/dev/wsl_t3`: `uv run wsl-t3 ...`).
+1. Run: `wsl-t3 ingest <url> --prepare` (`wsl-t3` is global after `wsl-t3 install`; fallback `cd ~/dev/wsl_t3 && uv run wsl-t3 ...`).
    - Output `cached: true` or a final verdict => already done; relay it and stop (0 tokens).
    - Output `prepare: true` => a <=3k-token packet (`system`, `user`) is returned.
 2. Answer the packet's instructions yourself: reply with ONLY a JSON array, one verdict per item row (a skip needs a reason; practices need a WHY NOT / HOW note). Do not read other files.

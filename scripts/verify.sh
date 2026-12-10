@@ -78,6 +78,21 @@ for i in st:
     assert os.path.realpath(i['staged']).startswith(base+os.sep), 'staged outside staged/'
 print('practice gate OK; staged drafts:', len(st))"
 
+hr "3d. TOKEN GATES (always-on self block <=150, on-demand amplifier skill <=400)"
+uv run --quiet python - <<'EOF'
+from wsl_t3 import tokens
+for f, lim in [("harness/instructions/wsl_t3_self.md", 150), ("skills/delusional-amplifier/SKILL.md", 400)]:
+    n = tokens.count(open(f).read()); print(f"{f}: {n} tokens (limit {lim})"); assert n <= lim, "TOKEN GATE FAIL"
+EOF
+
+hr "3e. CI + BRANCH PROTECTION (syntax + dry-run; no network)"
+python3 -c "import yaml; w=yaml.safe_load(open('.github/workflows/verify.yml')); print('workflow jobs:', list(w['jobs']))"
+bash -n scripts/protect_main.sh .githooks/pre-push && bash scripts/protect_main.sh --dry-run | python3 -c "import sys,json; r=json.load(sys.stdin); print('ruleset rules:', [x['type'] for x in r['rules']])"
+
+hr "3f. INSTALL PLAN against a sandboxed HOME (dry-run; apply/rollback/backup lifecycle is in pytest tests/test_harness.py)"
+H=$(mktemp -d); mkdir -p "$H/.agents/skills" "$H/.claude/skills" "$H/.codex/skills" "$H/.pi/agent/skills" "$H/.hermes/skills/productivity"
+HOME="$H" $W install --dry-run | sed "s|$H|\$HOME|g" | head -30
+
 hr "4. FOOTPRINT"
 git -C . ls-files >/dev/null 2>&1 || true
 find . -path ./.venv -prune -o -path ./.git -prune -o -path ./.pytest_cache -prune -o -name __pycache__ -prune -o -type f -print | sort

@@ -7,12 +7,16 @@ paths:
   claude_dir: ~/.claude
   claude_json: ~/.claude.json
   t3_dir: ~/.t3
-  skill_install_dir: ~/.agents/skills   # canonical home; doctor --install-skill links repo skill here
-  skill_hosts:                          # per-agent links -> canonical home (opt-in)
+  skill_install_dir: ~/.agents/skills   # canonical home; wsl-t3 install links every skills/* here
+  skill_hosts:                          # per-agent links -> canonical home
     - ~/.claude/skills
     - ~/.codex/skills
     - ~/.pi/agent/skills
     - ~/.hermes/skills/productivity
+  instruction_hosts: [~/.claude, ~/.codex, ~/.pi/agent, ~/.hermes]   # harness/instructions/*.md linked here
+  claude_md: ~/.claude/CLAUDE.md        # install appends "@<file>" imports for harness/instructions/*.md
+  shim: ~/.local/bin/wsl-t3             # global command (needs ~/.local/bin on PATH)
+  backup_dir: ~/.local/state/wsl_t3/backups   # pre-existing files are moved here before linking
   state_dir: state                      # relative to repo
   staged_dir: staged                    # relative to repo
 

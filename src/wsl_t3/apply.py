@@ -1,0 +1,159 @@
+"""Safe effectuation loop: staged proposal -> upgrade/<slug> worktree (main checkout never touched) -> verify -> PR; rollback."""
+import json
+import os
+import re
+import shlex
+import subprocess
+
+from . import manifest, tokens
+from .harness import git
+
+SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+MAX_INSTRUCTION_TOKENS = 150
+
+
+def _staged(cfg, slug):
+    base = cfg["paths"]["staged_dir"]
+    hits = [d for d in sorted(base.glob("*")) if d.is_dir() and (d.name == slug or d.name.endswith("-" + slug))] if base.is_dir() else []
+    if len(hits) != 1:
+        raise SystemExit(f"{len(hits)} staged proposals match '{slug}' in {base}" + ("".join(f"\n  {h.name}" for h in hits)))
+    return hits[0]
+
+
+def _changes(d, slug):
+    """Staged artifact -> [(repo-relative path, text)]. Only skill / instruction / hook drafts are auto-applicable."""
+    out = []
+    if (d / "SKILL.draft.md").exists():
+        t = (d / "SKILL.draft.md").read_text()
+        m = re.search(r"^name:\s*(\S+)", t, re.M)
+        if not m or not SLUG.match(m.group(1)):
+            raise SystemExit("SKILL.draft.md needs a frontmatter name: matching [a-z0-9-]+")
+        out.append((f"skills/{m.group(1)}/SKILL.md", t))
+    if (d / "CLAUDE.md.snippet").exists():
+        t = (d / "CLAUDE.md.snippet").read_text()
+        if tokens.count(t) > MAX_INSTRUCTION_TOKENS:
+            raise SystemExit(f"instruction snippet is {tokens.count(t)} tokens (> {MAX_INSTRUCTION_TOKENS}); make it a skill or shrink it")
+        out.append((f"harness/instructions/{slug}.md", t))
+    if (d / "hook.settings.snippet.json").exists():
+        t = (d / "hook.settings.snippet.json").read_text()
+        json.loads(t)
+        out.append((f"harness/hooks/{slug}.json", t))
+    if not out:
+        raise SystemExit(f"{d.name}: no auto-applicable artifact (need SKILL.draft.md, CLAUDE.md.snippet or hook.settings.snippet.json); apply it manually")
+    return out
+
+
+def _rec(cfg, slug):
+    return cfg["paths"]["state_dir"] / "apply" / f"{slug}.json"
+
+
+def _worktree(cfg, branch, base="main"):
+    wt = cfg["paths"]["state_dir"] / "worktrees" / branch.replace("/", "-")
+    git(cfg["root"], "worktree", "add", "-q", "-b", branch, str(wt), base)
+    return wt
+
+
+def _verify(wt):
+    cmd = os.environ.get("WSL_T3_VERIFY_CMD", "bash scripts/verify.sh")
+    env = {k: v for k, v in os.environ.items() if k not in ("WSL_T3_HOME", "WSL_T3_STATE_DIR", "WSL_T3_STAGED_DIR")}
+    r = subprocess.run(shlex.split(cmd), cwd=wt, env=env, capture_output=True, text=True)
+    print("--- verify (last lines) ---\n" + "\n".join((r.stdout + r.stderr).strip().splitlines()[-12:]))
+    print(f"--- verify {'PASSED' if r.returncode == 0 else 'FAILED'} (exit {r.returncode}) ---")
+    return r.returncode == 0
+
+
+def _publish(wt, branch, title, body, local_only):
+    if local_only:
+        print(f"local-only: branch {branch} at {wt} (nothing pushed)")
+        return 0
+    git(wt, "push", "-q", "-u", "origin", branch)
+    r = subprocess.run(["gh", "pr", "create", "--base", "main", "--head", branch, "--title", title, "--body", body], cwd=wt)
+    return r.returncode
+
+
+def apply(cfg, slug, local_only=False):
+    root = cfg["root"]
+    if not SLUG.match(slug):
+        raise SystemExit("slug must match [a-z0-9-]+")
+    d = _staged(cfg, slug)
+    changes = _changes(d, slug)
+    branch = f"upgrade/{slug}"
+    if not git(root, "rev-parse", "--verify", "-q", "main", check=False):
+        raise SystemExit("no 'main' branch")
+    if git(root, "rev-parse", "--verify", "-q", branch, check=False):
+        raise SystemExit(f"{branch} exists; 'wsl-t3 rollback {slug}' drops it")
+    base = git(root, "rev-parse", "main")
+    wt = _worktree(cfg, branch)
+    assert git(wt, "rev-parse", "--abbrev-ref", "HEAD") == branch != "main"
+    for rel, text in changes:
+        (wt / rel).parent.mkdir(parents=True, exist_ok=True)
+        (wt / rel).write_text(text)
+    git(wt, "add", "-A")
+    if not git(wt, "status", "--porcelain"):
+        git(root, "worktree", "remove", "--force", str(wt))
+        git(root, "branch", "-D", branch)
+        raise SystemExit("nothing to apply: harness already matches the proposal")
+    git(wt, "commit", "-q", "-m", f"wsl-t3 apply: {slug}\n\nStaged proposal: {d.name}")
+    commit = git(wt, "rev-parse", "HEAD")
+    rec = _rec(cfg, slug)
+    rec.parent.mkdir(parents=True, exist_ok=True)
+    rec.write_text(json.dumps({"slug": slug, "branch": branch, "base": base, "commit": commit, "worktree": str(wt)}))
+    manifest.ensure(cfg, True)
+    print(git(wt, "diff", "--stat", f"{base}..{branch}"))
+    print(git(wt, "diff", f"{base}..{branch}"))
+    if not _verify(wt):
+        print(f"branch kept at {wt} for inspection; 'wsl-t3 rollback {slug}' drops it")
+        return 1
+    return _publish(wt, branch, f"wsl-t3 apply: {slug}", f"Applies staged proposal `{d.name}` (verify.sh passed locally).\n\nRollback: `wsl-t3 rollback {slug}`", local_only)
+
+
+def _is_ancestor(root, sha):
+    return subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", sha, "main"], capture_output=True).returncode == 0
+
+
+def _merged_commit(root, rec, ref):
+    """The commit on main that carries the change (merge commit, squash commit, or the apply commit itself), else None."""
+    if rec and _is_ancestor(root, rec["commit"]):
+        m = git(root, "rev-list", "--ancestry-path", "--merges", "--reverse", f"{rec['commit']}..main").splitlines()
+        return m[0] if m else rec["commit"]
+    if SLUG.match(ref):
+        g = git(root, "log", "main", "-n1", "--format=%H", "--fixed-strings", f"--grep=wsl-t3 apply: {ref}")
+        if g:
+            return g
+    sha = git(root, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}", check=False)
+    return sha if sha and _is_ancestor(root, sha) else None
+
+
+def rollback(cfg, ref, local_only=False):
+    root = cfg["root"]
+    rf = _rec(cfg, ref)
+    rec = json.loads(rf.read_text()) if rf.exists() else None
+    sha = _merged_commit(root, rec, ref)
+    if rec and not sha:  # never merged: restore the pre-apply snapshot by dropping branch + worktree
+        git(root, "worktree", "remove", "--force", rec["worktree"], check=False)
+        git(root, "branch", "-D", rec["branch"], check=False)
+        git(root, "worktree", "prune")
+        rf.unlink()
+        manifest.ensure(cfg, True)
+        print(f"dropped unmerged {rec['branch']}; main still at {git(root, 'rev-parse', '--short', 'main')} (if a PR is open: gh pr close {rec['branch']})")
+        return 0
+    if not sha:
+        raise SystemExit(f"'{ref}' is neither an applied slug nor a commit on main")
+    branch = f"rollback/{ref if rec else sha[:7]}"
+    wt = _worktree(cfg, branch)
+    merge = ["-m", "1"] if len(git(root, "rev-list", "--parents", "-n1", sha).split()) > 2 else []
+    r = subprocess.run(["git", "-C", str(wt), "revert", "--no-edit", *merge, sha], capture_output=True, text=True)
+    if r.returncode:
+        git(wt, "revert", "--abort", check=False)
+        git(root, "worktree", "remove", "--force", str(wt), check=False)
+        git(root, "branch", "-D", branch, check=False)
+        raise SystemExit("revert conflicts with later changes; resolve manually:\n" + r.stdout + r.stderr)
+    if rec:
+        git(root, "worktree", "remove", "--force", rec["worktree"], check=False)
+        rf.unlink()
+    manifest.ensure(cfg, True)
+    print(git(wt, "show", "--stat", "--format=%s", "HEAD"))
+    if not _verify(wt):
+        print(f"branch kept at {wt}")
+        return 1
+    return _publish(wt, branch, f"wsl-t3 rollback: {ref}", f"Reverts {sha[:7]} (`{ref}`).", local_only)

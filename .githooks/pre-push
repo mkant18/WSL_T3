@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Blocks direct pushes to main. Use: wsl-t3 apply <slug> (branch + verify + PR). Override: WSL_T3_ALLOW_MAIN=1 git push
+[ "${WSL_T3_ALLOW_MAIN:-}" = 1 ] && exit 0
+while read -r _ _ remote_ref _; do
+  if [ "$remote_ref" = refs/heads/main ]; then
+    echo "wsl-t3: direct push to main blocked. Use 'wsl-t3 apply <slug>' (branch + verify + PR)." >&2
+    exit 1
+  fi
+done
+exit 0

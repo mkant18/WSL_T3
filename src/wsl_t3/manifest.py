@@ -31,7 +31,7 @@ def _project_dirs(cfg):
     root = cfg["paths"]["projects_root"]
     ex = set(cfg["manifest"]["project_exclude"])
     allow = cfg["manifest"]["project_allowlist"]
-    ds = [d for d in sorted(root.iterdir()) if d.is_dir() and not d.name.startswith(".") and d.name not in ex]
+    ds = [d for d in (sorted(root.iterdir()) if root.is_dir() else []) if d.is_dir() and not d.name.startswith(".") and d.name not in ex]
     return [d for d in ds if d.name in allow] if allow else ds
 
 

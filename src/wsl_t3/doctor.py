@@ -1,11 +1,11 @@
-"""wsl-t3 doctor: verifies local deps, env, Notion connectivity, T3 skill path."""
+"""wsl-t3 doctor: verifies local deps, env, Notion connectivity, harness symlinks."""
 import os
 import shutil
 import subprocess
 from pathlib import Path
 
 from . import tokens
-from .config import ROOT
+from . import harness
 
 
 def _which(c):
@@ -29,7 +29,7 @@ def checks(cfg, offline=False):
 
     add("python", True, os.sys.version.split()[0])
     for c, req in [("yt-dlp", True), ("ffmpeg", True), ("gh", True), ("doppler", True), ("nsb", True), ("git", True)]:
-        w = _which(c) or (str(ROOT / ".venv/bin/yt-dlp") if c == "yt-dlp" and (ROOT / ".venv/bin/yt-dlp").exists() else None)
+        w = _which(c) or (str(cfg["root"] / ".venv/bin/yt-dlp") if c == "yt-dlp" and (cfg["root"] / ".venv/bin/yt-dlp").exists() else None)
         add(c, bool(w), w or "missing", warn=not req)
     try:
         import faster_whisper  # noqa
@@ -49,34 +49,10 @@ def checks(cfg, offline=False):
     add("ANTHROPIC_API_KEY", bool(os.environ.get("ANTHROPIC_API_KEY")), "set" if os.environ.get("ANTHROPIC_API_KEY") else "unset -> heuristic judge (0 tokens); set for LLM verdicts", warn=True)
     for k in ("projects_root", "skill_index", "claude_dir", "t3_dir"):
         add(f"path {k}", p[k].exists(), str(p[k]), warn=(k == "t3_dir"))
-    sk = ROOT / "skills" / "wsl-t3-ingest"
-    link = p["skill_install_dir"] / "wsl-t3-ingest"
-    add("T3 skill source", (sk / "SKILL.md").exists(), str(sk))
-    add("T3 skill installed", link.exists() and link.resolve() == sk.resolve(), str(link) + ("" if link.exists() else "  (run: wsl-t3 doctor --install-skill)"), warn=True)
+    out += harness.status(cfg)
     if not offline:
         rc, o = _run(["gh", "auth", "status"], 15)
         add("gh auth", rc == 0, o.splitlines()[0][:70] if o else "", warn=True)
         rc, o = _run(list(cfg["notion"]["wrapper"]) + ["nsb", "search", "--json", "--limit", "1", "wsl-t3-doctor-probe"], 40)
         add("Notion (nsb read probe)", rc == 0, "read ok" if rc == 0 else o[-120:], warn=True)
     return out
-
-
-def install_skill(cfg):
-    """Canonical link in ~/.agents/skills, then one link per agent host pointing at it. Never overwrites."""
-    src = ROOT / "skills" / "wsl-t3-ingest"
-    canon = cfg["paths"]["skill_install_dir"] / "wsl-t3-ingest"
-    msgs = []
-    if not canon.exists() and not canon.is_symlink() and canon.parent.is_dir():
-        # real dir + symlinked SKILL.md: skillindex.py's os.walk does not follow directory symlinks
-        canon.mkdir()
-        (canon / "SKILL.md").symlink_to(src / "SKILL.md")
-        msgs.append(f"created  {canon}/SKILL.md -> {src}/SKILL.md")
-    for dst, tgt in [(h / "wsl-t3-ingest", canon) for h in cfg["paths"].get("skill_hosts", [])]:
-        if dst.is_symlink() or dst.exists():
-            msgs.append(f"present  {dst}")
-        elif not dst.parent.is_dir():
-            msgs.append(f"skipped  {dst.parent} (no such host dir)")
-        else:
-            dst.symlink_to(tgt, target_is_directory=True)
-            msgs.append(f"linked   {dst} -> {tgt}")
-    return "\n".join(msgs)
