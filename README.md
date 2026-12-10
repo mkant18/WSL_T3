@@ -10,7 +10,7 @@ cd ~/dev/wsl_t3 && uv sync --extra gpu        # yt-dlp, faster-whisper (CUDA), t
 uv run wsl-t3 doctor --install-skill          # checks deps; symlinks the T3 skill into ~/.agents/skills
 uv run wsl-t3 ingest https://www.instagram.com/reel/XXXX/ --dry-run
 ```
-Edit `config.yaml` (cookies browser, Notion property names, paths). Secrets: Notion token comes from Doppler (`notion-second-brain`); optional `ANTHROPIC_API_KEY` in `.env` enables the LLM judge, otherwise a free heuristic judge is used.
+Edit `config.yaml` (cookies browser, Notion property names, paths). Secrets: Notion token comes from Doppler (`notion-second-brain`); an API key in `.env` enables the LLM judge (`auto` picks `OPENROUTER_API_KEY`, then `ANTHROPIC_API_KEY`; or set `llm.backend`/`base_url`/`model`/`api_key_env` for OpenAI or any OpenAI-compatible server such as Ollama), otherwise a free heuristic judge is used.
 
 ## How Changes Take Effect
 1. `wsl-t3 install` symlinks `skills/*` + `harness/instructions/*.md` into every agent host (backing up what was there) and adds the `wsl-t3` shim + pre-push hook.
@@ -24,7 +24,7 @@ North star and Phase 2 plan: [docs/ROADMAP.md](docs/ROADMAP.md).
 ## Commands
 | | |
 |---|---|
-| `wsl-t3 ingest <url> [--dry-run] [--force] [--backend auto\|anthropic\|heuristic]` | full pipeline; re-ingest = cache hit, 0 tokens |
+| `wsl-t3 ingest <url> [--dry-run] [--force] [--backend auto\|openrouter\|anthropic\|openai\|openai_compat\|heuristic]` | full pipeline; re-ingest = cache hit, 0 tokens |
 | `wsl-t3 ingest <url> --prepare` then `wsl-t3 finalize <reel> <json-array\|-> [--ids k1,k2] [--billed N]` | let the calling T3/Claude thread be the judge; verdict is a JSON array, one entry per item row |
 | `wsl-t3 refresh-index [--force]` | rebuild `state/context_manifest.md` (stat/HEAD fingerprint; no-op if unchanged) |
 | `wsl-t3 install [--dry-run]` / `sync` | link managed assets into agent hosts / pull main + relink + verify |

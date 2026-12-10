@@ -208,7 +208,7 @@ def main(argv=None):
     a.add_argument("--dry-run", action="store_true", help="no Notion writes; prints payload + nsb command")
     a.add_argument("--force", action="store_true")
     a.add_argument("--json", action="store_true")
-    a.add_argument("--backend", choices=["auto", "anthropic", "heuristic", "mock"])
+    a.add_argument("--backend", choices=["auto", *judge.PRESETS, *judge.OFFLINE])
     a.add_argument("--prepare", action="store_true", help="emit the <=3k-token judging packet only (for a calling model)")
     a.add_argument("--no-notion", action="store_true")
     f = sub.add_parser("finalize", help="record a verdict JSON for a prepared reel")

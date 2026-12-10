@@ -4,8 +4,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import tokens
-from . import harness
+from . import harness, judge, tokens
 
 
 def _which(c):
@@ -46,7 +45,18 @@ def checks(cfg, offline=False):
         add("ocr (carousels)", True, "rapidocr")
     except ImportError:
         add("ocr (carousels)", False, "missing -> uv sync", warn=True)
-    add("ANTHROPIC_API_KEY", bool(os.environ.get("ANTHROPIC_API_KEY")), "set" if os.environ.get("ANTHROPIC_API_KEY") else "unset -> heuristic judge (0 tokens); set for LLM verdicts", warn=True)
+    try:
+        b = judge.resolve(cfg)
+        if b["name"] in judge.PRESETS:
+            add("judge backend", True, f"{b['name']}:{b['model']} via {b['base_url']}")
+            if b["key_env"] and not b["key"]:
+                add("judge api key", False, f"{b['key_env']} unset -> falls back to heuristic", warn=True)
+        else:
+            auto = (cfg["llm"].get("backend") or "auto") == "auto"
+            add("judge backend", not (auto and b["name"] == "heuristic"),
+                f"{b['name']} (0 tokens)" + ("; set OPENROUTER_API_KEY or ANTHROPIC_API_KEY, or llm.backend, for LLM verdicts" if auto else ""), warn=True)
+    except ValueError as e:
+        add("judge backend", False, str(e))
     for k in ("projects_root", "skill_index", "claude_dir", "t3_dir"):
         add(f"path {k}", p[k].exists(), str(p[k]), warn=(k == "t3_dir"))
     out += harness.status(cfg)

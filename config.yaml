@@ -34,8 +34,11 @@ acquire:
   caption_min_words: 120                # skip whisper when caption alone is this rich
 
 llm:
-  backend: auto                         # auto = anthropic if ANTHROPIC_API_KEY else heuristic
-  model: claude-haiku-5-5
+  backend: auto                         # auto = OPENROUTER_API_KEY, else ANTHROPIC_API_KEY, else heuristic
+                                        # or: anthropic | openrouter | openai | openai_compat (Ollama/Together/vLLM) | heuristic | mock | replay
+  model: ""                             # "" = preset default (anthropic claude-haiku-5-5, openrouter anthropic/claude-haiku-5-5, openai gpt-5-mini)
+  base_url: ""                          # "" = preset; required for openai_compat (e.g. http://localhost:11434/v1)
+  api_key_env: ""                       # "" = preset (OPENROUTER_API_KEY / ANTHROPIC_API_KEY / OPENAI_API_KEY)
   max_input_tokens: 3000
   output_cap: 2000                      # output is not part of the 3,000 input budget; ~10 items x 150 tokens
   budget: {system: 450, manifest: 800, digest: 600, items: 1100}   # sums <3000 incl. framing; assemble() shrinks to fit
