@@ -21,4 +21,6 @@ Every agent knows WSL_T3 manages its harness, and every change to that harness i
 4. **Batch audit.** One prompt (<= 4,000 input tokens: top friction clusters + win anchors + manifest) proposes surgical diffs, written to `staged/` and effectuated through `wsl-t3 apply` (branch + verify + PR). Results sync to Notion NSB.
 5. **Closed loop.** A rolling **Harness Health Score** (friction rate per 100 turns, win rate, tool-error rate) is computed before and after each merged change by `wsl-t3 evaluate`; a change that regresses the score or any WIN anchor is rolled back with `wsl-t3 rollback`.
 
-Not built yet: everything in Phase 2.
+**Phase 2: Live.** Implemented:
+- CLI: `wsl-t3 log sync` / `status` / `cluster`, `wsl-t3 audit [--prepare]`, `wsl-t3 audit-finalize`, `wsl-t3 audit-dismiss`, and `wsl-t3 evaluate`.
+- Skill & hook: `skills/wsl-t3-audit/SKILL.md` (`/wsl-t3-audit`) and non-blocking `SessionEnd` hook `harness/hooks/telemetry-sync.json`.

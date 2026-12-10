@@ -4,6 +4,7 @@ import os
 import re
 import shlex
 import subprocess
+import time
 
 from . import manifest, tokens
 from .harness import git
@@ -104,6 +105,25 @@ def apply(cfg, slug, local_only=False):
     if not _verify(wt):
         print(f"branch kept at {wt} for inspection; 'wsl-t3 rollback {slug}' drops it")
         return 1
+    meta_file = d / "audit_meta.json"
+    if meta_file.is_file():
+        from .store import Store
+        meta = json.loads(meta_file.read_text())
+        st = Store(cfg)
+        st.put_patch_eval({
+            "slug": slug,
+            "applied_ts": time.time(),
+            "effective_ts": None,
+            "cluster_id": meta.get("cluster_id"),
+            "fingerprint": meta.get("fingerprint"),
+            "lever": meta.get("lever"),
+            "pre_health": meta.get("pre_health"),
+            "pre_cluster_rate": meta.get("pre_cluster_rate"),
+            "pre_win_rate": meta.get("pre_win_rate"),
+            "verdict": "PENDING_MERGE",
+        })
+        if meta.get("cluster_id"):
+            st.set_cluster_status(meta["cluster_id"], "applied")
     return _publish(wt, branch, f"wsl-t3 apply: {slug}", f"Applies staged proposal `{d.name}` (verify.sh passed locally).\n\nRollback: `wsl-t3 rollback {slug}`", local_only)
 
 
@@ -124,6 +144,22 @@ def _merged_commit(root, rec, ref):
     return sha if sha and _is_ancestor(root, sha) else None
 
 
+def _record_rollback(cfg, ref):
+    db = cfg["paths"]["state_dir"] / "wsl_t3.db"
+    if not db.exists():
+        return
+    from .store import Store
+    st = Store(cfg)
+    candidates = [ref, f"audit-{ref}"]
+    if ref.startswith("audit-"):
+        candidates.append(ref.removeprefix("audit-"))
+    row = next((st.patch_eval(c) for c in candidates if st.patch_eval(c)), None)
+    if row:
+        st.update_patch_eval(row["slug"], verdict="ROLLED_BACK")
+        if row.get("cluster_id"):
+            st.set_cluster_status(row["cluster_id"], "open", reason=f"rolled back {row['slug']}")
+
+
 def rollback(cfg, ref, local_only=False):
     root = cfg["root"]
     rf = _rec(cfg, ref)
@@ -135,6 +171,7 @@ def rollback(cfg, ref, local_only=False):
         git(root, "worktree", "prune")
         rf.unlink()
         manifest.ensure(cfg, True)
+        _record_rollback(cfg, ref)
         print(f"dropped unmerged {rec['branch']}; main still at {git(root, 'rev-parse', '--short', 'main')} (if a PR is open: gh pr close {rec['branch']})")
         return 0
     if not sha:
@@ -156,4 +193,5 @@ def rollback(cfg, ref, local_only=False):
     if not _verify(wt):
         print(f"branch kept at {wt}")
         return 1
+    _record_rollback(cfg, ref)
     return _publish(wt, branch, f"wsl-t3 rollback: {ref}", f"Reverts {sha[:7]} (`{ref}`).", local_only)

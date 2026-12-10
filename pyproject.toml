@@ -7,9 +7,14 @@ dependencies = ["pyyaml>=6", "yt-dlp", "tiktoken>=0.9", "rapidocr-onnxruntime>=1
 
 [project.optional-dependencies]
 gpu = ["faster-whisper>=1.1"]
+telemetry = ["fastembed>=0.5"]
 
 [dependency-groups]
 dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = ["state", "staged", ".git", ".venv"]
 
 [project.scripts]
 wsl-t3 = "wsl_t3.cli:main"

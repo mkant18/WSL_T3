@@ -73,3 +73,23 @@ notion:
   confidence: {high: 70, medium: 40}    # fit >= high -> high, >= medium -> medium, else low
   categories: [Repo, Skill, MCP Server, CLI Tool, Workflow Pattern, Other]
   statuses: {upgrade_harness: Draft, apply_project: Draft, park: Parked, skip: Declined}
+
+telemetry:
+  sources:
+    - {host: claude, glob: "~/.claude/projects/**/*.jsonl"}
+    - {host: codex, glob: "~/.codex/sessions/**/*.jsonl"}
+  exclude_globs: ["*-tmp-*", "*scratch*", "*subagents*", "*verification*"]
+  respect_project_exclude: true
+  embedder: auto                        # auto|fastembed|tfidf
+  fastembed_model: "BAAI/bge-small-en-v1.5"
+  allow_model_download: false           # keep offline/CI zero-download unless opted in
+  tfidf_threshold: 0.35
+  fastembed_threshold: 0.72
+  min_cluster_sessions: 2
+  audit_max_input_tokens: 4000
+  audit_interval_days: 7
+  audit_due_clusters: 3
+  window_max_tokens: 150
+  eval_min_turns: 10
+  eval_health_drop: 5.0
+  eval_win_drop_ratio: 0.6

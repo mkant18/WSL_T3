@@ -61,7 +61,7 @@ def validate_payload(cfg, p):
         if p["status"] not in cfg["notion"]["statuses"].values():
             errs.append("status not in config statuses")
         for k in ("source_url", "tool_url"):
-            if not str(p[k]).startswith(("http://", "https://", "fixture://")):
+            if not str(p[k]).startswith(("http://", "https://", "fixture://", "audit://")):
                 errs.append(f"{k} must be a URL")
         if len(p["title"]) > 100:
             errs.append("title too long")
@@ -72,7 +72,61 @@ def validate_payload(cfg, p):
     return True
 
 
+def audit_payload(cfg, proposal, cluster, health) -> dict:
+    n = cfg["notion"]
+    lever = proposal["lever"]
+    category = {"hook": "Workflow Pattern", "skill": "Skill", "instruction": "Workflow Pattern"}.get(lever, "Workflow Pattern")
+    parts = [
+        f"Lever: {lever}",
+        f"Impact: {cluster.get('impact_score', 0)} ({cluster.get('session_count', 0)} sessions, {cluster.get('count', 0)} signals)",
+    ]
+    if proposal.get("prune_target"):
+        parts.append(f"Prune target: {proposal['prune_target']}")
+    if proposal.get("rationale"):
+        parts.append(f"Rationale: {proposal['rationale']}")
+    return {
+        "key": f"audit:{cluster['fingerprint']}",
+        "parent_key": "",
+        "item_type": "audit",
+        "title": f"Audit [{lever}]: {proposal['title']}"[:100],
+        "source_url": f"audit://{cluster['fingerprint']}",
+        "tool_url": f"audit://cluster/{cluster['id']}",
+        "category": category,
+        "fit_score": max(0, min(100, int(proposal.get("confidence", 75)))),
+        "target": f"harness ({lever})",
+        "repos": [],
+        "summary": str(proposal.get("summary") or proposal["title"])[:400],
+        "note": " | ".join(parts)[:600],
+        "status": n["statuses"]["upgrade_harness"],
+        "verdict": "upgrade_harness",
+        "parent_ref": "",
+        "seen_in": [],
+        "audit_meta": {
+            "health_score": health.get("health_score"),
+            "lever": lever,
+            "session_count": cluster.get("session_count"),
+            "impact_score": cluster.get("impact_score"),
+            "prune_target": proposal.get("prune_target", ""),
+        },
+    }
+
+
 def body_full(p):
+    if p.get("item_type") == "audit":
+        meta = p.get("audit_meta") or {}
+        lines = [
+            p["summary"],
+            "",
+            f"Audit: {p['source_url']}",
+            f"Cluster: {p['tool_url']} | Lever: {meta.get('lever', '-')} | Sessions: {meta.get('session_count', '-')} | Impact: {meta.get('impact_score', '-')}",
+            f"Health: {meta.get('health_score', '-')} | Category: {p['category']} | Fit: {p['fit_score']} | Target: {p['target']}",
+        ]
+        if meta.get("prune_target"):
+            lines.append(f"Prune target: {meta['prune_target']}")
+        if p.get("note"):
+            lines += ["", "## Rationale", p["note"]]
+        lines += ["", "wsl-t3-key: " + p["key"]]
+        return "\n".join(lines)
     lines = [p["summary"], "", f"Reel: {p['source_url']}"] + ([f"Parent reel note: {p['parent_ref']}"] if p.get("parent_ref") else [])
     if p["item_type"] != "reel":
         lines += [f"Item: {p['item_type']} {p['tool_url']}",
@@ -92,11 +146,11 @@ def body_full(p):
 def command(cfg, p, dry_run=False):
     n = cfg["notion"]
     envp = ["env"] + [f"{k}={v}" for k, v in n.get("env", {}).items()]
-    practice = p["item_type"] == "practice" or p["category"] == "Workflow Pattern"
+    practice = p["item_type"] in ("practice", "audit") or p["category"] == "Workflow Pattern"
     conf = "high" if p["fit_score"] >= n["confidence"]["high"] else "medium" if p["fit_score"] >= n["confidence"]["medium"] else "low"
     cmd = list(n["wrapper"]) + envp + ["nsb", "save", p["title"], "--content", body_full(p), "--json",
            "--kind", n["pattern_kind"] if practice else n["kind"], "--status", p["status"], "--confidence", conf, "--source", p["source_url"],
-           "--tag", n["tag"], "--tag", p["verdict"].replace("_", "-"), "--tag", {"reel": "reel-parent", "practice": "practice"}.get(p["item_type"], "item")]
+           "--tag", n["tag"], "--tag", p["verdict"].replace("_", "-"), "--tag", {"reel": "reel-parent", "practice": "practice", "audit": "audit"}.get(p["item_type"], "item")]
     if p["verdict"] == "apply_project":  # Project is a relation (needs a Notion id): one tag per target repo instead
         for t in ([r["repo"] for r in p.get("repos", [])] or ([] if p["target"] in ("", "-") else p["target"].split(",")))[:3]:
             cmd += ["--tag", "project-" + t.strip().lower().replace(" ", "-")]

@@ -2,9 +2,11 @@
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 from . import harness, judge, profiles, tokens
+from .store import Store
 
 
 def _which(c):
@@ -63,6 +65,21 @@ def checks(cfg, offline=False):
     for k in ("projects_root", "skill_index", "claude_dir", "t3_dir"):
         add(f"path {k}", p[k].exists(), str(p[k]), warn=(k == "t3_dir"))
     out += harness.status(cfg)
+    try:
+        import fastembed  # noqa: F401
+        add("telemetry embedder", True, "fastembed (onnx)")
+    except ImportError:
+        add("telemetry embedder", True, "tfidf fallback (optional: uv sync --extra telemetry)")
+    db_path = p["state_dir"] / "wsl_t3.db"
+    if db_path.exists():
+        st = Store(cfg)
+        la = st.last_audit()
+        audit_str = f"last_audit={round((time.time() - la['ts']) / 86400, 1)}d" if la else "last_audit=never"
+        add("telemetry store", True,
+            f"cursors={len(st.cursors())} signals={len(st.signals())} "
+            f"candidates={len(st.clusters(status='candidate'))} {audit_str}")
+    else:
+        add("telemetry store", False, "no sessions synced yet -> wsl-t3 log sync", warn=True)
     if not offline:
         rc, o = _run(["gh", "auth", "status"], 15)
         add("gh auth", rc == 0, o.splitlines()[0][:70] if o else "", warn=True)

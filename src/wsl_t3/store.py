@@ -13,13 +13,43 @@ create table if not exists kv(k text primary key, v text);
 create table if not exists items(key text primary key, type text, name text, url text, status text, first_reel text,
                                  ts real, data text, verdict text, llm_tokens int, notion_ref text, staged text);
 create table if not exists reel_items(reel text, item text, pos int, seen int default 0, primary key(reel, item));
+-- telemetry (phase 2): incremental session cursors, extracted signals, clusters, audits, patch evals.
+create table if not exists session_cursors(path text primary key, host text, project text, model text, inode int,
+                                           file_size int, byte_offset int, mtime real,
+                                           turn_count int default 0, tool_calls int default 0, tool_errors int default 0,
+                                           skills_json text default '[]', tail_state_json text default '{}',
+                                           first_ts real, last_ts real, updated_ts real);
+create table if not exists signals(id integer primary key autoincrement, session_path text, host text, project text,
+                                   model text, ts real, polarity text, trigger_type text,
+                                   severity int default 1, confidence real default 0.8,
+                                   turn_idx int default 0, struct_tags text default '',
+                                   window_text text, window_hash text unique, cluster_id integer);
+create index if not exists idx_signals_cluster on signals(cluster_id);
+create index if not exists idx_signals_ts on signals(ts);
+create table if not exists clusters(id integer primary key autoincrement, polarity text, embedder text,
+                                    fingerprint text unique, count int default 0, session_count int default 0,
+                                    impact_score real default 0.0, first_ts real, last_ts real,
+                                    centroid_blob blob, exemplar_json text default '{}', status text default 'open');
+create table if not exists audits(id integer primary key autoincrement, ts real, window_days int, prompt_tokens int,
+                                  health_score real, proposals_json text default '[]', notion_ref text);
+create table if not exists patch_evals(slug text primary key, applied_ts real, effective_ts real,
+                                       cluster_id integer, fingerprint text, lever text,
+                                       pre_health real, pre_cluster_rate real, pre_win_rate real,
+                                       post_health real, post_cluster_rate real, post_win_rate real,
+                                       verdict text);
 """
 
 
 class Store:
     def __init__(self, cfg):
-        self.db = sqlite3.connect(cfg["paths"]["state_dir"] / "wsl_t3.db")
+        self.db = sqlite3.connect(cfg["paths"]["state_dir"] / "wsl_t3.db", timeout=5.0)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA journal_mode=WAL;")
+        self.db.execute("PRAGMA busy_timeout=5000;")
         self.db.executescript(SCHEMA)
+
+    def commit(self):
+        self.db.commit()
 
     def _one(self, sql, *a):
         r = self.db.execute(sql, a).fetchone()
@@ -83,3 +113,247 @@ class Store:
 
     def seen_in(self, key, exclude=None):
         return [r[0] for r in self.db.execute("select reel from reel_items where item=? and reel!=? order by rowid", (key, exclude or ""))]
+
+    # ---- telemetry: session_cursors
+    @staticmethod
+    def _decode_cursor(r):
+        d = dict(r)
+        d["skills"] = json.loads(d.get("skills_json") or "[]")
+        d["tail_state"] = json.loads(d.get("tail_state_json") or "{}")
+        return d
+
+    def cursor(self, path):
+        r = self._one("select * from session_cursors where path=?", path)
+        return self._decode_cursor(r) if r else None
+
+    def put_cursor(self, c, commit=True):
+        skills_json = c.get("skills_json") if isinstance(c.get("skills_json"), str) else json.dumps(c.get("skills", []))
+        tail_json = (
+            c.get("tail_state_json")
+            if isinstance(c.get("tail_state_json"), str)
+            else json.dumps(c.get("tail_state", {}))
+        )
+        self.db.execute(
+            """insert or replace into session_cursors(
+                path, host, project, model, inode, file_size, byte_offset, mtime,
+                turn_count, tool_calls, tool_errors, skills_json, tail_state_json,
+                first_ts, last_ts, updated_ts
+            ) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                c["path"], c.get("host"), c.get("project"), c.get("model"),
+                c.get("inode"), c.get("file_size"), c.get("byte_offset"), c.get("mtime"),
+                c.get("turn_count", 0), c.get("tool_calls", 0), c.get("tool_errors", 0),
+                skills_json, tail_json,
+                c.get("first_ts"), c.get("last_ts"), c.get("updated_ts") or time.time(),
+            ),
+        )
+        if commit:
+            self.db.commit()
+
+    def cursors(self, since_ts=None):
+        if since_ts is not None:
+            rows = self.db.execute(
+                "select * from session_cursors where coalesce(last_ts, updated_ts)>=? order by last_ts desc",
+                (since_ts,),
+            ).fetchall()
+        else:
+            rows = self.db.execute("select * from session_cursors order by last_ts desc").fetchall()
+        return [self._decode_cursor(r) for r in rows]
+
+    # ---- telemetry: signals
+    def put_signal(self, s, commit=True):
+        cur = self.db.execute(
+            """insert or ignore into signals(
+                session_path, host, project, model, ts, polarity, trigger_type,
+                severity, confidence, turn_idx, struct_tags, window_text, window_hash, cluster_id
+            ) values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                s.get("session_path"), s.get("host"), s.get("project"), s.get("model"),
+                s.get("ts"), s.get("polarity"), s.get("trigger_type"),
+                s.get("severity", 1), s.get("confidence", 0.8),
+                s.get("turn_idx", 0), s.get("struct_tags", ""),
+                s.get("window_text"), s.get("window_hash"), s.get("cluster_id"),
+            ),
+        )
+        if commit:
+            self.db.commit()
+        return cur.rowcount > 0
+
+    def signals(self, polarity=None, unclustered_only=False, since_ts=None, cluster_id=None):
+        clauses, params = [], []
+        if polarity is not None:
+            clauses.append("polarity=?")
+            params.append(polarity)
+        if unclustered_only:
+            clauses.append("cluster_id is null")
+        if since_ts is not None:
+            clauses.append("ts>=?")
+            params.append(since_ts)
+        if cluster_id is not None:
+            clauses.append("cluster_id=?")
+            params.append(cluster_id)
+        where = f"where {' and '.join(clauses)}" if clauses else ""
+        rows = self.db.execute(f"select * from signals {where} order by ts asc, id asc", params).fetchall()
+        return [dict(r) for r in rows]
+
+    def set_signal_cluster(self, sig_id, cluster_id, commit=True):
+        self.db.execute("update signals set cluster_id=? where id=?", (cluster_id, sig_id))
+        if commit:
+            self.db.commit()
+
+    def clear_signal_clusters(self, commit=True):
+        self.db.execute("update signals set cluster_id=null")
+        if commit:
+            self.db.commit()
+
+    # ---- telemetry: clusters
+    @staticmethod
+    def _decode_cluster(r):
+        d = dict(r)
+        d["exemplar"] = json.loads(d.get("exemplar_json") or "{}")
+        return d
+
+    def clusters(self, polarity=None, status=None):
+        clauses, params = [], []
+        if polarity is not None:
+            clauses.append("polarity=?")
+            params.append(polarity)
+        if status is not None:
+            clauses.append("status=?")
+            params.append(status)
+        where = f"where {' and '.join(clauses)}" if clauses else ""
+        rows = self.db.execute(f"select * from clusters {where} order by impact_score desc, id asc", params).fetchall()
+        return [self._decode_cluster(r) for r in rows]
+
+    def cluster(self, cid):
+        r = self._one("select * from clusters where id=?", cid)
+        return self._decode_cluster(r) if r else None
+
+    def cluster_by_fp(self, fp):
+        r = self._one("select * from clusters where fingerprint=?", fp)
+        return self._decode_cluster(r) if r else None
+
+    def upsert_cluster(self, c, commit=True):
+        exemplar_json = (
+            c.get("exemplar_json")
+            if isinstance(c.get("exemplar_json"), str)
+            else json.dumps(c.get("exemplar", {}))
+        )
+        force = 1 if c.get("force_status") else 0
+        self.db.execute(
+            """insert into clusters(
+                polarity, embedder, fingerprint, count, session_count, impact_score,
+                first_ts, last_ts, centroid_blob, exemplar_json, status
+            ) values(?,?,?,?,?,?,?,?,?,?,?)
+            on conflict(fingerprint) do update set
+                polarity=excluded.polarity,
+                embedder=excluded.embedder,
+                count=excluded.count,
+                session_count=excluded.session_count,
+                impact_score=excluded.impact_score,
+                first_ts=excluded.first_ts,
+                last_ts=excluded.last_ts,
+                centroid_blob=excluded.centroid_blob,
+                exemplar_json=excluded.exemplar_json,
+                status=case
+                    when clusters.status in ('staged','applied','dismissed') and ?=0 then clusters.status
+                    else excluded.status
+                end""",
+            (
+                c.get("polarity"), c.get("embedder"), c["fingerprint"],
+                c.get("count", 0), c.get("session_count", 0), c.get("impact_score", 0.0),
+                c.get("first_ts"), c.get("last_ts"), c.get("centroid_blob"),
+                exemplar_json, c.get("status", "open"), force,
+            ),
+        )
+        cid = self._one("select id from clusters where fingerprint=?", c["fingerprint"])[0]
+        if commit:
+            self.db.commit()
+        return cid
+
+    def set_cluster_status(self, cid, status, reason=None, commit=True):
+        if reason is not None:
+            row = self._one("select exemplar_json from clusters where id=?", cid)
+            ex = json.loads((row[0] if row else None) or "{}")
+            ex["status_reason"] = reason
+            self.db.execute("update clusters set status=?, exemplar_json=? where id=?", (status, json.dumps(ex), cid))
+        else:
+            self.db.execute("update clusters set status=? where id=?", (status, cid))
+        if commit:
+            self.db.commit()
+
+    def reset_clusters_for_embedder(self, embedder, commit=True):
+        mismatch = self._one("select 1 from clusters where embedder!=? limit 1", embedder)
+        if not mismatch:
+            return {}
+        preserved = {
+            r["fingerprint"]: r["status"]
+            for r in self.db.execute(
+                "select fingerprint, status from clusters where status in ('staged','applied','dismissed')"
+            )
+        }
+        self.db.execute("update signals set cluster_id=null")
+        self.db.execute("delete from clusters")
+        if commit:
+            self.db.commit()
+        return preserved
+
+    # ---- telemetry: audits
+    @staticmethod
+    def _decode_audit(r):
+        d = dict(r)
+        d["proposals"] = json.loads(d.get("proposals_json") or "[]")
+        return d
+
+    def put_audit(self, window_days, prompt_tokens, health_score, proposals, notion_ref=None, commit=True):
+        proposals_json = proposals if isinstance(proposals, str) else json.dumps(proposals)
+        cur = self.db.execute(
+            "insert into audits(ts, window_days, prompt_tokens, health_score, proposals_json, notion_ref) values(?,?,?,?,?,?)",
+            (time.time(), window_days, prompt_tokens, health_score, proposals_json, notion_ref),
+        )
+        if commit:
+            self.db.commit()
+        return cur.lastrowid
+
+    def last_audit(self):
+        r = self._one("select * from audits order by ts desc, id desc limit 1")
+        return self._decode_audit(r) if r else None
+
+    def audits(self, limit=10):
+        rows = self.db.execute("select * from audits order by ts desc, id desc limit ?", (limit,)).fetchall()
+        return [self._decode_audit(r) for r in rows]
+
+    # ---- telemetry: patch_evals
+    def put_patch_eval(self, row, commit=True):
+        self.db.execute(
+            """insert or replace into patch_evals(
+                slug, applied_ts, effective_ts, cluster_id, fingerprint, lever,
+                pre_health, pre_cluster_rate, pre_win_rate,
+                post_health, post_cluster_rate, post_win_rate, verdict
+            ) values(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                row["slug"], row.get("applied_ts"), row.get("effective_ts"),
+                row.get("cluster_id"), row.get("fingerprint"), row.get("lever"),
+                row.get("pre_health"), row.get("pre_cluster_rate"), row.get("pre_win_rate"),
+                row.get("post_health"), row.get("post_cluster_rate"), row.get("post_win_rate"),
+                row.get("verdict"),
+            ),
+        )
+        if commit:
+            self.db.commit()
+
+    def patch_eval(self, slug):
+        r = self._one("select * from patch_evals where slug=?", slug)
+        return dict(r) if r else None
+
+    def patch_evals(self):
+        rows = self.db.execute("select * from patch_evals order by applied_ts desc, slug asc").fetchall()
+        return [dict(r) for r in rows]
+
+    def update_patch_eval(self, slug, commit=True, **fields):
+        if not fields:
+            return
+        sets = ",".join(f"{k}=?" for k in fields)
+        self.db.execute(f"update patch_evals set {sets} where slug=?", (*fields.values(), slug))
+        if commit:
+            self.db.commit()

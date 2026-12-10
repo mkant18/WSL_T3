@@ -1,0 +1,51 @@
+{
+  "expected_counts": {
+    "total": 7,
+    "FRICTION": 4,
+    "WIN": 3
+  },
+  "signals": [
+    {
+      "session": "sess1_pip.jsonl",
+      "turn_idx": 2,
+      "polarity": "FRICTION",
+      "trigger_type": "git_revert"
+    },
+    {
+      "session": "sess2_python.jsonl",
+      "turn_idx": 3,
+      "polarity": "FRICTION",
+      "trigger_type": "git_revert"
+    },
+    {
+      "session": "sess3_pip.jsonl",
+      "turn_idx": 2,
+      "polarity": "FRICTION",
+      "trigger_type": "git_revert"
+    },
+    {
+      "session": "sess4_css_noise.jsonl",
+      "turn_idx": 2,
+      "polarity": "FRICTION",
+      "trigger_type": "user_correction"
+    },
+    {
+      "session": "sess5_win_skill.jsonl",
+      "turn_idx": 2,
+      "polarity": "WIN",
+      "trigger_type": "user_approval_ship"
+    },
+    {
+      "session": "sess6_win_pr.jsonl",
+      "turn_idx": 2,
+      "polarity": "WIN",
+      "trigger_type": "user_approval_ship"
+    },
+    {
+      "session": "sess7_win_codex.jsonl",
+      "turn_idx": 2,
+      "polarity": "WIN",
+      "trigger_type": "user_approval_ship"
+    }
+  ]
+}

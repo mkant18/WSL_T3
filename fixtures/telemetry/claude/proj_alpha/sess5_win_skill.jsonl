@@ -1,0 +1,4 @@
+{"type":"user","timestamp":"2026-12-10T10:04:01Z","cwd":"/tmp/proj_alpha","message":{"role":"user","content":"<command-name>/delusional-amplifier</command-name> Plan the module refactor"}}
+{"type":"assistant","timestamp":"2026-12-10T10:04:02Z","message":{"role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"tu_1","name":"Edit","input":{"file_path":"src/main.py"}}]}}
+{"type":"user","timestamp":"2026-12-10T10:04:03Z","message":{"role":"user","content":"no issues here, great job, ship it"}}
+{"type":"assistant","timestamp":"2026-12-10T10:04:04Z","message":{"role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"tu_2","name":"Bash","input":{"command":"git commit -am 'refactor'"}},{"type":"tool_use","id":"tu_3","name":"Bash","input":{"command":"git push"}}]}}
