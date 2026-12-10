@@ -6,7 +6,8 @@ import sys
 import time
 
 from . import acquire as acq
-from . import config, cookies, doctor, enrich, extract, judge, manifest, notion, stage, tokens
+from . import apply as applymod
+from . import config, cookies, doctor, enrich, extract, harness, judge, manifest, notion, stage, tokens
 from . import items as items_mod
 from .store import Store
 
@@ -221,9 +222,19 @@ def main(argv=None):
     r.add_argument("--force", action="store_true")
     k = sub.add_parser("cookies", help="export Instagram cookies from the dedicated Windows Chrome profile")
     k.add_argument("--login", action="store_true", help="open the profile once to log in")
+    i = sub.add_parser("install", help="put wsl-t3 on PATH and symlink managed skills/instructions into agent hosts")
+    i.add_argument("--dry-run", action="store_true")
+    sub.add_parser("sync", help="git pull --ff-only main, refresh manifest, relink, verify")
+    ap_ = sub.add_parser("apply", help="staged/<date>-<slug> -> upgrade/<slug> worktree -> verify.sh -> PR")
+    ap_.add_argument("slug")
+    ap_.add_argument("--pr", action="store_true", help="push + gh pr create (default)")
+    ap_.add_argument("--local-only", action="store_true", help="no push, no PR")
+    rb = sub.add_parser("rollback", help="drop an unmerged apply, or open a revert branch/PR for a merged one")
+    rb.add_argument("ref", help="slug or commit")
+    rb.add_argument("--local-only", action="store_true")
     d = sub.add_parser("doctor", help="verify local dependencies")
     d.add_argument("--offline", action="store_true")
-    d.add_argument("--install-skill", action="store_true", help="symlink the T3 skill into ~/.agents/skills")
+    d.add_argument("--install-skill", action="store_true", help="alias of: wsl-t3 install")
     args = ap.parse_args(argv)
     cfg = config.load()
     if args.cmd == "ingest":
@@ -233,6 +244,15 @@ def main(argv=None):
     elif args.cmd == "cookies":
         print(cookies.login(cfg) if args.login else json.dumps(cookies.export(cfg)))
         return 0
+    elif args.cmd == "install":
+        print(harness.install(cfg, args.dry_run))
+        return 0
+    elif args.cmd == "sync":
+        return harness.sync(cfg)
+    elif args.cmd == "apply":
+        return applymod.apply(cfg, args.slug, args.local_only)
+    elif args.cmd == "rollback":
+        return applymod.rollback(cfg, args.ref, args.local_only)
     elif args.cmd == "refresh-index":
         t0 = time.time()
         text, rebuilt = manifest.ensure(cfg, args.force)
@@ -241,7 +261,7 @@ def main(argv=None):
         return 0
     else:
         if args.install_skill:
-            print(doctor.install_skill(cfg))
+            print(harness.install(cfg))
         rows = doctor.checks(cfg, args.offline)
         for n, s, dt in rows:
             print(f"{s:>4}  {n:<26} {dt}")

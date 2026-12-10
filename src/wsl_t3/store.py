@@ -83,11 +83,3 @@ class Store:
 
     def seen_in(self, key, exclude=None):
         return [r[0] for r in self.db.execute("select reel from reel_items where item=? and reel!=? order by rowid", (key, exclude or ""))]
-
-    def kv(self, k):
-        r = self._one("select v from kv where k=?", k)
-        return r[0] if r else None
-
-    def put_kv(self, k, v):
-        self.db.execute("insert or replace into kv values(?,?)", (k, v))
-        self.db.commit()

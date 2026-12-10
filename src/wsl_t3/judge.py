@@ -214,13 +214,6 @@ def anthropic(cfg, packet):
     return json.loads(re.search(r"\[.*\]", txt, re.S).group(0)), r["usage"]["input_tokens"]
 
 
-def exact_count(cfg, packet):
-    body = {"model": cfg["llm"]["model"], "system": packet["system"], "messages": [{"role": "user", "content": packet["user"]}]}
-    req = urllib.request.Request("https://api.anthropic.com/v1/messages/count_tokens", json.dumps(body).encode(),
-                                 {"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01", "content-type": "application/json"})
-    return json.load(urllib.request.urlopen(req, timeout=30))["input_tokens"]
-
-
 def validate(v, cfg, primary=""):
     """Normalise one item verdict (accepts compact LLM keys). Raises ValueError on an unusable verdict."""
     if not isinstance(v, dict):

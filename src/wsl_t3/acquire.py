@@ -30,18 +30,6 @@ def canonical(url: str) -> str:
     return f"https://www.instagram.com/{'p' if m.group(1) == 'p' else 'reel'}/{m.group(2)}/"
 
 
-def _embed_caption(sc):
-    import html
-    import urllib.request
-    try:
-        t = urllib.request.urlopen(urllib.request.Request(f"https://www.instagram.com/p/{sc}/embed/captioned/",
-                                   headers={"User-Agent": "Mozilla/5.0"}), timeout=20).read().decode("utf8", "ignore")
-        m = re.search(r'class="Caption".*?</div>', t, re.S)
-        return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", m.group(0)))).strip() if m else ""
-    except Exception:
-        return ""
-
-
 def _transcribe(wav, cfg):
     try:
         from faster_whisper import WhisperModel

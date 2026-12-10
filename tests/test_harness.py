@@ -1,0 +1,152 @@
+"""Control-plane tests: everything runs in a sandboxed HOME and a throwaway git repo copy; the real config/repo are untouched."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from wsl_t3 import tokens
+
+SRC = Path(__file__).resolve().parents[1]
+SKILL = "---\nname: fixture-skill\ndescription: fixture\n---\n\n# fixture\n"
+
+
+def sh(*a, cwd, env=None, ok=True):
+    r = subprocess.run(a, cwd=cwd, env=env, capture_output=True, text=True)
+    assert not ok or r.returncode == 0, r.stdout + r.stderr
+    return r
+
+
+@pytest.fixture
+def sb(tmp_path):
+    home, repo = tmp_path / "home", tmp_path / "repo"
+    for d in (".agents/skills", ".claude/skills", ".codex/skills", ".pi/agent/skills", ".hermes/skills/productivity", ".local/bin"):
+        (home / d).mkdir(parents=True)
+    old = home / ".claude/skills/delusional-amplifier"
+    old.mkdir()
+    (old / "SKILL.md").write_text("OLD")
+    (home / ".claude/CLAUDE.md").write_text("# mine\n")
+    for rel in ("skills", "harness", ".githooks", "config.yaml", ".gitignore"):
+        s = SRC / rel
+        shutil.copytree(s, repo / rel) if s.is_dir() else shutil.copy(s, repo / rel)
+    (repo / "scripts").mkdir()
+    env = {**{k: v for k, v in os.environ.items() if not k.startswith("WSL_T3_")}, "HOME": str(home), "WSL_T3_HOME": str(repo),
+           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+           "WSL_T3_VERIFY_CMD": "test -f skills/fixture-skill/SKILL.md"}
+    sh("git", "init", "-q", "-b", "main", cwd=repo, env=env)
+    sh("git", "add", "-A", cwd=repo, env=env)
+    sh("git", "commit", "-qm", "init", cwd=repo, env=env)
+    st = repo / "staged/2026-01-01-fixture-skill"
+    st.mkdir(parents=True)
+    (st / "SKILL.draft.md").write_text(SKILL)
+
+    class S:
+        pass
+    s = S()
+    s.home, s.repo, s.env = home, repo, env
+    s.run = lambda *a, ok=True, **e: sh(sys.executable, "-m", "wsl_t3.cli", *a, cwd=tmp_path, env={**env, **e}, ok=ok)
+    s.git = lambda *a: sh("git", *a, cwd=repo, env=env).stdout.strip()
+    return s
+
+
+def test_token_gates():
+    assert tokens.count((SRC / "harness/instructions/wsl_t3_self.md").read_text()) <= 150
+    assert tokens.count((SRC / "skills/delusional-amplifier/SKILL.md").read_text()) <= 400
+
+
+def test_install_sandbox(sb):
+    h = sb.home
+    before = sorted(str(p) for p in h.rglob("*"))
+    assert "would link" in sb.run("install", "--dry-run").stdout
+    assert before == sorted(str(p) for p in h.rglob("*")), "dry-run must not touch anything"
+    sb.run("install")
+    for skill in ("wsl-t3-ingest", "delusional-amplifier"):
+        canon = h / ".agents/skills" / skill
+        assert (canon / "SKILL.md").is_symlink() and (canon / "SKILL.md").resolve() == (sb.repo / "skills" / skill / "SKILL.md").resolve()
+        for host in (".claude/skills", ".codex/skills", ".pi/agent/skills", ".hermes/skills/productivity"):
+            assert (h / host / skill).is_symlink() and (h / host / skill / "SKILL.md").read_text() == (sb.repo / "skills" / skill / "SKILL.md").read_text()
+    for host in (".claude", ".codex", ".pi/agent", ".hermes"):
+        assert (h / host / "wsl_t3_self.md").resolve() == (sb.repo / "harness/instructions/wsl_t3_self.md").resolve()
+    md = (h / ".claude/CLAUDE.md").read_text()
+    assert "# mine" in md and "@wsl_t3_self.md" in md
+    bk = list((h / ".local/state/wsl_t3/backups").rglob("*"))
+    assert any(p.is_file() and p.read_text() == "OLD" for p in bk), "old skill must be backed up"
+    assert any(p.is_file() and p.read_text() == "# mine\n" for p in bk), "old CLAUDE.md must be backed up"
+    assert os.access(h / ".local/bin/wsl-t3", os.X_OK)
+    assert sb.git("config", "core.hooksPath") == ".githooks"
+    again = sb.run("install").stdout
+    assert "link" not in again and "back up" not in again, "second install must be a no-op"
+    rows = [l for l in sb.run("doctor", "--offline", ok=False).stdout.splitlines() if "harness" in l]
+    assert rows and all(l.split()[0] == "ok" for l in rows), rows
+
+
+def test_apply_and_rollback_local(sb):
+    main0, tree0 = sb.git("rev-parse", "main"), sb.git("rev-parse", "main^{tree}")
+    sb.run("apply", "fixture-skill", "--local-only")
+    assert sb.git("rev-parse", "main") == main0 and sb.git("rev-parse", "--abbrev-ref", "HEAD") == "main"
+    assert not (sb.repo / "skills/fixture-skill").exists(), "main checkout must stay untouched"
+    assert sb.git("show", "upgrade/fixture-skill:skills/fixture-skill/SKILL.md") == SKILL.strip()
+    assert sb.run("apply", "fixture-skill", "--local-only", ok=False).returncode != 0, "second apply refuses"
+    sb.run("rollback", "fixture-skill", "--local-only")
+    assert sb.git("rev-parse", "main") == main0 and sb.git("rev-parse", "main^{tree}") == tree0
+    assert sb.git("branch", "--list").replace("*", "").split() == ["main"]
+    assert len(sb.git("worktree", "list").splitlines()) == 1 and sb.git("status", "--porcelain") == ""
+
+
+def test_apply_failures_leave_no_trace(sb):
+    assert sb.run("apply", "nope", "--local-only", ok=False).returncode != 0
+    assert sb.run("apply", "fixture-skill", "--local-only", WSL_T3_VERIFY_CMD="false", ok=False).returncode != 0
+    assert sb.git("rev-parse", "--verify", "main") and not (sb.repo / "skills/fixture-skill").exists()
+    sb.run("rollback", "fixture-skill")
+    assert sb.git("branch", "--list").replace("*", "").split() == ["main"]
+
+
+def test_rollback_merged_creates_revert_branch(sb):
+    base_tree = sb.git("rev-parse", "main^{tree}")
+    sb.run("apply", "fixture-skill", "--local-only")
+    sb.git("merge", "--no-ff", "-qm", "merge pr", "upgrade/fixture-skill")
+    assert (sb.repo / "skills/fixture-skill/SKILL.md").exists()
+    sb.run("rollback", "fixture-skill", "--local-only", WSL_T3_VERIFY_CMD="true")
+    assert sb.git("rev-parse", "rollback/fixture-skill^{tree}") == base_tree
+    assert (sb.repo / "skills/fixture-skill/SKILL.md").exists(), "main itself is not modified by rollback"
+
+
+def test_sync_pulls_main_and_verifies(sb, tmp_path):
+    bare = tmp_path / "origin.git"
+    sh("git", "init", "-q", "--bare", "-b", "main", str(bare), cwd=tmp_path)
+    sb.git("remote", "add", "origin", str(bare))
+    sb.git("push", "-q", "-u", "origin", "main")
+    sh("git", "clone", "-q", str(bare), str(tmp_path / "other"), cwd=tmp_path, env=sb.env)
+    (tmp_path / "other/NEW").write_text("x")
+    sh("git", "add", "-A", cwd=tmp_path / "other", env=sb.env)
+    sh("git", "commit", "-qm", "c", cwd=tmp_path / "other", env=sb.env)
+    sh("git", "push", "-q", "origin", "main", cwd=tmp_path / "other", env=sb.env)
+    sb.run("install")
+    assert sb.run("sync").returncode == 0 and (sb.repo / "NEW").exists()
+
+
+def test_prepush_hook_blocks_main(sb):
+    hook = sb.repo / ".githooks/pre-push"
+    def push(ref, env=sb.env):
+        return subprocess.run(["bash", str(hook)], input=f"refs/heads/x a {ref} b\n", capture_output=True, text=True, env=env)
+    assert push("refs/heads/main").returncode == 1 and "blocked" in push("refs/heads/main").stderr
+    assert push("refs/heads/upgrade/x").returncode == 0
+    assert push("refs/heads/main", {**sb.env, "WSL_T3_ALLOW_MAIN": "1"}).returncode == 0
+
+
+def test_ci_and_protect_script():
+    wf = yaml.safe_load((SRC / ".github/workflows/verify.yml").read_text())
+    assert "verify" in wf["jobs"] and {"pull_request", "push"} <= set(wf[True] if True in wf else wf["on"])
+    assert any("scripts/verify.sh" in s.get("run", "") for s in wf["jobs"]["verify"]["steps"])
+    script = SRC / "scripts/protect_main.sh"
+    sh("bash", "-n", str(script), cwd=SRC)
+    rs = json.loads(sh("bash", str(script), "--dry-run", cwd=SRC).stdout)
+    rules = {r["type"]: r.get("parameters") for r in rs["rules"]}
+    assert {"deletion", "non_fast_forward", "pull_request", "required_status_checks"} <= set(rules)
+    assert rules["pull_request"]["required_approving_review_count"] == 0
+    assert rules["required_status_checks"]["required_status_checks"] == [{"context": "verify"}]
+    assert rs["bypass_actors"] == [] and rs["enforcement"] == "active"
