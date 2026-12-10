@@ -4,7 +4,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from . import harness, judge, tokens
+from . import harness, judge, profiles, tokens
 
 
 def _which(c):
@@ -57,6 +57,9 @@ def checks(cfg, offline=False):
                 f"{b['name']} (0 tokens)" + ("; set OPENROUTER_API_KEY or ANTHROPIC_API_KEY, or llm.backend, for LLM verdicts" if auto else ""), warn=True)
     except ValueError as e:
         add("judge backend", False, str(e))
+    n, doms, age, stale = profiles.status(cfg)
+    add("repo profiles", n > 0 and not stale, f"{n} profiled, domains {doms}, oldest {age}d" + (f", stale: {', '.join(stale[:4])} (run wsl-t3 refresh-index)" if stale else "")
+        + ("" if n else " (none: no repo active in the last %dd; run wsl-t3 refresh-index)" % cfg["profiles"]["window_days"]), warn=True)
     for k in ("projects_root", "skill_index", "claude_dir", "t3_dir"):
         add(f"path {k}", p[k].exists(), str(p[k]), warn=(k == "t3_dir"))
     out += harness.status(cfg)

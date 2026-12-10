@@ -1,0 +1,1 @@
+If you work with contracts you know redlining is painful. This repo is called clause diff, github dot com slash acme slash clause-diff. It compares two contract drafts clause by clause, flags risky changes and writes a summary a lawyer can review. Great for legal teams doing NDA and compliance review. Install it with pip and point it at two documents.

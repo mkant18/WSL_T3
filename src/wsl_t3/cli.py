@@ -7,7 +7,7 @@ import time
 
 from . import acquire as acq
 from . import apply as applymod
-from . import config, cookies, doctor, enrich, extract, harness, judge, manifest, notion, stage, tokens
+from . import config, cookies, doctor, enrich, extract, harness, judge, manifest, notion, profiles, stage, tokens
 from . import items as items_mod
 from .store import Store
 
@@ -64,6 +64,7 @@ def _result(cfg, st, reel, items, nres, billed, t0, **kw):
     return {"reel": reel["shortcode"], "llm_tokens": billed, "verdict": best["verdict"] if best else None, "best": best["name"] if best else None,
             "items": [{"key": i["key"], "type": i["type"], "name": i["name"], "status": i["status"], "seen": bool(i.get("seen")),
                        "verdict": (i.get("verdict") or {}).get("verdict"), "fit": (i.get("verdict") or {}).get("fit"),
+                       "repos": (i.get("verdict") or {}).get("repos", []), "targets": (i.get("verdict") or {}).get("targets", []),
                        "summary": (i.get("verdict") or {}).get("summary"), "note": (i.get("verdict") or {}).get("note"), "staged": i.get("staged"),
                        "notion": (nres["items"].get(i["key"]) or {}).get("mode") if nres else None} for i in items],
             "candidates": [i["name"] for i in items], "notion": nres["parent"] if nres else None, "notion_items": nres["items"] if nres else {},
@@ -85,6 +86,11 @@ def _cached(cfg, st, reel, sc, t0, dry_run, no_notion):
     if not dry_run and parent_ref and parent_ref != pv["notion_ref"]:
         st.put_verdict("reel:" + sc, pv["verdict"], 0, parent_ref, pv["staged"])
     return _result(cfg, st, reel, items, nres, 0, t0, cached=True, note="cached")
+
+
+def _rp(cfg, profs, it):
+    """Candidate repos for an item (local, 0 tokens). Practices target the harness, not a repo."""
+    return [] if it["type"] == "practice" else profiles.select(cfg, profiles.item_text(it, it.get("meta")), profs)
 
 
 def run_ingest(url, cfg, dry_run=False, force=False, backend=None, prepare=False, no_notion=False):
@@ -124,17 +130,18 @@ def run_ingest(url, cfg, dry_run=False, force=False, backend=None, prepare=False
     for it in items:
         it["meta"] = fixture_meta(it)
     man, rebuilt = manifest.ensure(cfg) if pending else ("", False)
+    profs = profiles.ensure(cfg) if pending else []
     rows = []
     for n, it in enumerate(pending, 1):
         from .items import SYN
         text = (it["name"] + " " + SYN.get(it["name"], "")) if it["type"] == "practice" else it["name"].replace("-", " ").replace("/", " ")
-        rows.append({"id": n, "item": it, "meta": it["meta"], "ov": manifest.overlaps(cfg, text)})
+        rows.append({"id": n, "item": it, "meta": it["meta"], "ov": manifest.overlaps(cfg, text), "rp": _rp(cfg, profs, it)})
     named = [{"type": i["type"], "name": i["name"]} for i in items if i["type"] != "practice"]
     digest = extract.digest(reel["caption"], reel["transcript"], named, cfg["llm"]["budget"]["digest"], tokens.count) if pending else ""
     packet = judge.assemble(cfg, man, digest, rows) if pending else {"system": "", "user": "", "tokens": {}, "total": 0, "method": tokens.method()}
     if prepare:
         return {"reel": sc, "prepare": True, "tokens": packet["tokens"], "total": packet["total"], "system": packet["system"], "user": packet["user"],
-                "ids": {r["id"]: r["item"]["key"] for r in rows}}
+                "ids": {r["id"]: r["item"]["key"] for r in rows}, "candidates": {r["id"]: [c["repo"] for c in r["rp"]] for r in rows}}
     be = backend or cfg["llm"]["backend"]
     verdicts, billed, used = judge.judge(cfg, be, packet, man, rows)
     return _finish(cfg, st, reel, items, verdicts, billed, used, packet, dry_run, no_notion, t0, legacy, rebuilt,
@@ -184,11 +191,6 @@ def cmd_finalize(args, cfg):
     ids = {int(k): v for k, v in (json.loads(args.ids) if args.ids else {}).items()}
     pending = [i for i in items if i["status"] == "new" and not (st.item(i["key"]) or {}).get("verdict")]
     ids = ids or {n: i["key"] for n, i in enumerate(pending, 1)}
-    verdicts = {}
-    for x in raw:
-        key = ids.get(int(x.get("i", -1)))
-        if key:
-            verdicts[key] = judge.validate(x, cfg)
     for it in items:
         row = st.item(it["key"])
         it["seen"] = bool(row) and row["first_reel"] != sc
@@ -196,6 +198,11 @@ def cmd_finalize(args, cfg):
         if not row:
             st.put_item(it, sc)
         it["meta"] = enrich.repo_meta(it["name"], st, reel.get("source") == "fixture") if it["type"] == "repo" and it["status"] == "new" else None
+    profs, by_key, verdicts = profiles.ensure(cfg), {i["key"]: i for i in items}, {}
+    for x in raw:  # same deterministic candidate set the --prepare packet offered
+        key = ids.get(int(x.get("i", -1)))
+        if key in by_key:
+            verdicts[key] = judge.validate(x, cfg, by_key[key]["name"], judge.cands({"rp": _rp(cfg, profs, by_key[key])}))
     return _finish(cfg, st, reel, items, verdicts, args.billed, "external", {"total": args.billed, "tokens": {}, "method": "caller"},
                    args.dry_run, args.no_notion, t0, st.verdict("reel:" + sc))
 
@@ -257,6 +264,8 @@ def main(argv=None):
         t0 = time.time()
         text, rebuilt = manifest.ensure(cfg, args.force)
         print(text)
+        n, doms, age, stale = profiles.status(cfg)
+        print(f"# profiles: {n} repos, domains {doms}, oldest {age}d, stale {len(stale)}")
         _log(manifest_tokens=tokens.count(text), rebuilt=rebuilt, elapsed_ms=round((time.time() - t0) * 1000))
         return 0
     else:

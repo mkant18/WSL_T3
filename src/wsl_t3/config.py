@@ -26,6 +26,8 @@ def load():
         else:
             q = Path(v).expanduser()
             p[k] = q if q.is_absolute() else ROOT / q
+    if os.environ.get("WSL_T3_PROJECTS_ROOT"):
+        p["projects_root"] = Path(os.environ["WSL_T3_PROJECTS_ROOT"])
     if os.environ.get("WSL_T3_STATE_DIR"):
         p["state_dir"] = Path(os.environ["WSL_T3_STATE_DIR"])
     if os.environ.get("WSL_T3_STAGED_DIR"):
