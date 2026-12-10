@@ -1,9 +1,16 @@
+import sys
+from pathlib import Path
+
 import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+import fixture_projects  # noqa: E402
 
 
 @pytest.fixture
 def cfg(tmp_path, monkeypatch):
     monkeypatch.setenv("WSL_T3_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("WSL_T3_STAGED_DIR", str(tmp_path / "staged"))
+    monkeypatch.setenv("WSL_T3_PROJECTS_ROOT", str(fixture_projects.build(tmp_path / "projects")))
     from wsl_t3 import config
     return config.load()

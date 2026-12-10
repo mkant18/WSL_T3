@@ -1,45 +1,18 @@
-"""context_manifest.md: <=800-token digest of harness + active projects. Read-only on sources; stat-based refresh."""
+"""context_manifest.md: <=800-token digest of harness + active repos (profiles.py). Read-only on sources; stat-based refresh."""
 import hashlib
 import json
 import re
-import subprocess
 from collections import Counter
 from pathlib import Path
 
-from . import tokens
-
-MARKERS = {"pyproject.toml": "py", "package.json": "node", "Cargo.toml": "rs", "go.mod": "go",
-           "pubspec.yaml": "dart", "Package.swift": "swift", "build.gradle": "jvm"}
-
-
-def _stat(p):
-    try:
-        return f"{p}:{Path(p).stat().st_mtime_ns}"
-    except OSError:
-        return f"{p}:-"
-
-
-def _git_head(d: Path):
-    h = d / ".git" / "HEAD"
-    try:
-        return h.read_text().strip() + _stat(d / ".git" / "logs" / "HEAD")
-    except OSError:
-        return "nogit" + _stat(d)
-
-
-def _project_dirs(cfg):
-    root = cfg["paths"]["projects_root"]
-    ex = set(cfg["manifest"]["project_exclude"])
-    allow = cfg["manifest"]["project_allowlist"]
-    ds = [d for d in (sorted(root.iterdir()) if root.is_dir() else []) if d.is_dir() and not d.name.startswith(".") and d.name not in ex]
-    return [d for d in ds if d.name in allow] if allow else ds
+from . import profiles, tokens
 
 
 def fingerprint(cfg) -> str:
     p = cfg["paths"]
-    parts = [_stat(p["skill_index"]), _stat(p["skill_sync"]), _stat(p["claude_dir"] / "settings.json"),
-             _stat(p["claude_dir"] / "CLAUDE.md"), _stat(p["claude_json"]), str(cfg["manifest"])]
-    parts += [d.name + _git_head(d) for d in _project_dirs(cfg)]
+    parts = [profiles._stat(p["skill_index"]), profiles._stat(p["skill_sync"]), profiles._stat(p["claude_dir"] / "settings.json"),
+             profiles._stat(p["claude_dir"] / "CLAUDE.md"), profiles._stat(p["claude_json"]), str(cfg["manifest"])]
+    parts += [d.name + profiles.git_head(d) for d in profiles.project_dirs(cfg)] + [str(cfg["profiles"])]
     return hashlib.sha1("|".join(parts).encode()).hexdigest()[:16]
 
 
@@ -48,35 +21,6 @@ def _jload(p):
         return json.loads(Path(p).read_text())
     except Exception:
         return {}
-
-
-def _last_commit(d: Path):
-    try:
-        r = subprocess.run(["git", "-C", str(d), "log", "-1", "--format=%cs"], capture_output=True, text=True, timeout=5)
-        return r.stdout.strip() or None
-    except Exception:
-        return None
-
-
-def _purpose(d: Path) -> str:
-    for n in ("README.md", "readme.md", "CLAUDE.md"):
-        f = d / n
-        if f.exists():
-            for line in f.read_text(errors="ignore").splitlines()[:40]:
-                s = line.strip()
-                if len(s) > 25 and not s.startswith(("#", "!", "[", "`", "<", "|", "-", "*", ">")):
-                    return re.sub(r"[*_`]", "", s)[:80]
-    return ""
-
-
-def _projects(cfg):
-    rows = []
-    for d in _project_dirs(cfg):
-        date = _last_commit(d) or ""
-        stack = ",".join(v for k, v in MARKERS.items() if (d / k).exists()) or "-"
-        rows.append((date, d.name, stack, _purpose(d)))
-    rows.sort(reverse=True)
-    return rows[: cfg["manifest"]["max_projects"]]
 
 
 def build(cfg) -> str:
@@ -100,10 +44,14 @@ def build(cfg) -> str:
         (8, f"mcp: {','.join(sorted(cj.get('mcpServers', {})))}; plugins: {','.join(plug)}"),
         (5, f"hooks: {','.join(sorted(st.get('hooks', {})))}; model: {st.get('model', '?')}"),
         (4, "claude.md sections: " + " | ".join(conv)),
-        (9, "# ACTIVE PROJECTS (name|stack|last commit|purpose)"),
+        (9, "# REPOS, recently active (name|domains|stack|goal)"),
     ]
-    for date, name, stack, purpose in _projects(cfg):
-        lines.append((7, f"{name}|{stack}|{date}|{purpose}"))
+    profs = profiles.ensure(cfg)
+    if profs:
+        lines.append((6, "domains: " + ",".join(f"{k}×{len(v)}" for k, v in sorted(profiles.clusters(profs).items(), key=lambda kv: -len(kv[1])))))
+    send = cfg["profiles"]["send_goals"]
+    for p in profs:
+        lines.append((7, profiles.line(p if send else dict(p, goal=""))))
     cap = cfg["manifest"]["max_tokens"]
     while tokens.count("\n".join(t for _, t in lines)) > cap:
         i = min(range(len(lines)), key=lambda j: (lines[j][0], -j))  # lowest priority, latest first

@@ -3,6 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export WSL_T3_STATE_DIR="$(mktemp -d)" WSL_T3_STAGED_DIR="$(mktemp -d)"
+export WSL_T3_PROJECTS_ROOT="$(mktemp -d)/projects"   # hermetic fixture repos: no dependence on ~/dev
+uv run --quiet python tests/fixture_projects.py "$WSL_T3_PROJECTS_ROOT"
 W="uv run --quiet wsl-t3"
 hr() { printf '\n=== %s ===\n' "$1"; }
 
@@ -92,6 +94,31 @@ bash -n scripts/protect_main.sh .githooks/pre-push && bash scripts/protect_main.
 hr "3f. INSTALL PLAN against a sandboxed HOME (dry-run; apply/rollback/backup lifecycle is in pytest tests/test_harness.py)"
 H=$(mktemp -d); mkdir -p "$H/.agents/skills" "$H/.claude/skills" "$H/.codex/skills" "$H/.pi/agent/skills" "$H/.hermes/skills/productivity"
 HOME="$H" $W install --dry-run | sed "s|$H|\$HOME|g" | head -30
+
+hr "3g. REPO-AWARE FIT GATE (legal tool vs 3 legal + 2 unrelated repos; local selection, validated LLM repos, doctor freshness)"
+rm -rf "$WSL_T3_STATE_DIR"/wsl_t3.db "$WSL_T3_STAGED_DIR"/*
+$W ingest fixture://legal_tool --dry-run --backend heuristic --json 2>/dev/null | python3 -c "
+import sys,json; d=json.load(sys.stdin)
+it=[i for i in d['items'] if i['name']=='acme/clause-diff'][0]; rs=it['repos']
+print('heuristic:', it['verdict'], [(r['repo'], r['fit'], r['how'][:40]) for r in rs], 'prompt_tokens=%d' % d['prompt_tokens'])
+assert it['verdict']=='apply_project' and len(rs)>=2 and all(r['fit']>0 and r['how'] for r in rs), 'legal tool must name >=2 repos with fit+how'
+assert {r['repo'] for r in rs} <= {'contract-redliner','brief-assistant','nda-triage'}, 'unrelated repo offered'
+assert d['prompt_tokens']<=3000, 'BUDGET FAIL'
+body=list(d['notion_items'].values())[0]['payload']; assert body['repos']==rs, 'Notion payload must carry per-repo fit'"
+printf '[{"i":1,"v":"a","f":80,"c":"Repo","s":"diffs clauses","r":[{"n":"contract-redliner","f":90,"h":"same diff problem"},{"n":"ghost","f":99,"h":"made up"}]}]' > "$WSL_T3_STATE_DIR/replay.json"
+WSL_T3_REPLAY="$WSL_T3_STATE_DIR/replay.json" $W ingest fixture://legal_tool --dry-run --force --backend replay --json 2>/dev/null | python3 -c "
+import sys,json; d=json.load(sys.stdin); rs=d['items'][0]['repos']; print('replay (LLM path):', rs)
+assert [r['repo'] for r in rs]==['contract-redliner'], 'hallucinated repo must be dropped'"
+$W ingest fixture://legal_tool --dry-run --backend heuristic --json 2>"$WSL_T3_STATE_DIR/e.log" >/dev/null; grep -q 'llm_tokens=0' "$WSL_T3_STATE_DIR/e.log" && echo "repeat ingest: llm_tokens=0"
+uv run --quiet python - <<'EOF'
+import time
+from wsl_t3 import config, profiles
+cfg = config.load(); ps = profiles.ensure(cfg)
+t = time.perf_counter(); profiles.select(cfg, "clause diff contract drafts legal review", ps); ms = (time.perf_counter() - t) * 1000
+t = time.perf_counter(); profiles.ensure(cfg); warm = (time.perf_counter() - t) * 1000
+print(f"profiles={len(ps)} select={ms:.2f}ms warm-ensure={warm:.0f}ms"); assert ms < 50, "selection too slow"
+EOF
+$W doctor --offline | grep 'repo profiles' | tee "$WSL_T3_STATE_DIR/d.log"; grep -q '^  ok  repo profiles' "$WSL_T3_STATE_DIR/d.log" || { echo "PROFILE FRESHNESS FAIL"; exit 1; }
 
 hr "4. FOOTPRINT"
 git -C . ls-files >/dev/null 2>&1 || true

@@ -14,13 +14,13 @@ FORMS = ("skill", "claude_md", "hook", "command", "workflow", "config", "patch",
 SYSTEM = (
     "You triage items from ONE Instagram Reel/post for a developer's AI-agent harness and active projects. Each ITEMS row is a distinct item: "
     "tool, repo, skill, mcp, cli, or practice (a technique/convention/workflow with no named tool). Judge EVERY row independently against MANIFEST "
-    "(installed harness + active projects) and its ov: hints (similar installed skills). "
-    "v: u=upgrade_harness (improves skills/MCPs/instructions/workflows), a=apply_project (clearly useful to ONE named active project), "
+    "(installed harness + REPOS) and its ov: hints (similar installed skills). "
+    "v: u=upgrade_harness (improves skills/MCPs/instructions/workflows), a=apply_project (clearly useful to the active REPOS named in the row's rp:), "
     "p=park (interesting, no current fit), s=skip (hype, duplicates an installed capability, stale/archived, irrelevant); a skip MUST state its concrete reason in n. "
     "For practice rows ALWAYS fill n: either WHY NOT to integrate (cite manifest evidence) or HOW (CLAUDE.md rule, hook, skill, slash command, workflow, config); "
-    "when integration is plausible give a draft in a. Be opinionated; weak fit => p or s. Never invent facts. "
+    "when integration is plausible give a draft in a. For v=a set r=[{n:repo from the row's rp (max 3),f:0-100 fit to THAT repo's goal/domain,h:<=15 words how it helps it}]; same-domain repos strengthen fit. Be opinionated; weak fit => p or s. Never invent facts. "
     'Reply ONLY a JSON array, one object per row: [{"i":<row id>,"v":"u|a|p|s","f":0-100,"c":"Repo|Skill|MCP Server|CLI Tool|Workflow Pattern|Other",'
-    '"t":["harness item or project"],"s":"<=25 words","n":"<=45 words why-not/how","a":{"k":"skill|claude_md|hook|command|workflow|config|none","t":"title","b":"<=100 words draft"}}]'
+    '"t":["harness item or project"],"s":"<=25 words","n":"<=45 words why-not/how","r":[],"a":{"k":"skill|claude_md|hook|command|workflow|config|none","t":"title","b":"<=100 words draft"}}]'
 )
 
 CATEGORY = {"repo": "Repo", "skill": "Skill", "mcp": "MCP Server", "cli": "CLI Tool", "tool": "Other", "link": "Other", "practice": "Workflow Pattern"}
@@ -45,7 +45,7 @@ def row_text(r, lvl):
         facts = f"UNAVAILABLE {m.get('error', '')[:40]}"
     else:
         facts = (it.get("evidence") or "")[:ec]
-    return f"{head}|{facts}" + (f"|ov:{_ov_names(ov)}" if ov else "")
+    return f"{head}|{facts}" + (f"|ov:{_ov_names(ov)}" if ov else "") + (f"|rp:{','.join(c['repo'] for c in r['rp'])}" if r.get("rp") else "")
 
 
 def assemble(cfg, manifest, digest, rows):
@@ -79,7 +79,6 @@ def assemble(cfg, manifest, digest, rows):
 
 # ---------------------------------------------------------------- heuristic backend (free, deterministic)
 HARNESS_TERMS = re.compile(r"\b(skills?|mcp|claude|agents?|subagents?|hooks?|codex|slash commands?)\b")
-STACK_WORDS = {"py": ["python"], "node": ["typescript", "javascript", "node"], "rs": ["rust"], "go": ["go"]}
 FORM_BY_PATTERN = {"tool-hooks": "hook", "slash-commands": "command", "claude-md-conventions": "claude_md", "context-hygiene": "claude_md",
                    "minimal-agent-harness": "claude_md", "plan-mode": "claude_md", "ralph-loop": "skill", "subagents": "workflow",
                    "git-worktrees": "workflow", "headless-mode": "workflow"}
@@ -91,20 +90,13 @@ FORM_HOW = {"claude_md": "add a rule to CLAUDE.md", "hook": "add a settings.json
             "skill": "add a skill", "workflow": "adopt it as a workflow change", "config": "make a config tweak"}
 
 
-def _projects(manifest):
-    out, on = [], False
-    for ln in manifest.splitlines():
-        if ln.startswith("# ACTIVE"):
-            on = True
-        elif on and ln.count("|") >= 3:
-            n, stack, _, purpose = ln.split("|", 3)
-            out.append((n, stack, purpose))
-    return out
-
-
-def _v(verdict, fit, cat, primary, targets, summary, note="", art=None):
+def _v(verdict, fit, cat, primary, targets, summary, note="", art=None, repos=None):
     return {"verdict": verdict, "fit": fit, "category": cat, "primary": primary, "targets": targets, "summary": summary,
-            "note": note, "artifact": art or {"kind": "none", "title": "", "body": ""}}
+            "note": note, "artifact": art or {"kind": "none", "title": "", "body": ""}, "repos": repos or []}
+
+
+def repo_fits(rp, how="shares: "):
+    return [{"repo": c["repo"], "fit": c["fit"], "how": how + ", ".join(c["shared"] + c["domains"][:1]) if (c["shared"] or c["domains"]) else how.strip(": ")} for c in rp]
 
 
 def _evidence(manifest):
@@ -161,7 +153,13 @@ def SYN_FOR(it):
     return SYN.get(it["name"], "")
 
 
-def heuristic_named(manifest, it, m, ov):
+def _apply(name, cat, rp):
+    rf = repo_fits(rp)
+    names = ", ".join(c["repo"] for c in rp)
+    return _v("apply_project", rf[0]["fit"], cat, name, [c["repo"] for c in rp], f"Evaluate {name} in {names} ({rf[0]['how']}).", repos=rf)
+
+
+def heuristic_named(manifest, it, m, ov, rp=None):
     m = m or {}
     name, cat = it["name"], CATEGORY[it["type"]]
     if m.get("error"):
@@ -170,12 +168,7 @@ def heuristic_named(manifest, it, m, ov):
         return _v("skip", 10, cat, name, [], f"{name} is archived; skip.", "WHY NOT: archived upstream.")
     text = " ".join([name, it.get("evidence", ""), m.get("description", ""), m.get("readme", ""), " ".join(m.get("topics", []))]).lower()
     terms = set(HARNESS_TERMS.findall(text))
-    best, bscore = None, 0
-    for n, stack, purpose in _projects(manifest):
-        words = set(re.findall(r"[a-z]{4,}", (n + " " + purpose).lower()))
-        sc = len(words & set(re.findall(r"[a-z]{4,}", text))) + sum(1 for s in stack.split(",") for w in STACK_WORDS.get(s, []) if w in text)
-        if sc > bscore:
-            best, bscore = n, sc
+    rp = rp or []
     if ov:
         o = ov[0].split(":")[0]
         exact = o.lower() == name.split("/")[-1].lower()
@@ -187,12 +180,12 @@ def heuristic_named(manifest, it, m, ov):
         age = (__import__("datetime").date.today() - __import__("datetime").date.fromisoformat(m["pushed_at"])).days
         fit += 5 if age <= 120 else (-15 if age > 730 else 0)
     fit = max(5, min(80, fit))  # a heuristic never claims >80: only the LLM judge can
-    if it["type"] == "repo" and best and bscore >= 2 and len(terms) < 3:
-        return _v("apply_project", min(75, 40 + 8 * bscore), cat, name, [best], f"Evaluate {name} in {best} (shared stack/purpose terms: {bscore}).")
+    if it["type"] == "repo" and rp and len(terms) < 3:
+        return _apply(name, cat, rp)
     if (it["type"] in ("skill", "mcp") or len(terms) >= 3) and fit >= 60:
         return _v("upgrade_harness", fit, cat, name, ["skills/MCP harness"], f"Adopt {name} into the harness; review staged draft.")
-    if best and bscore >= 2:
-        return _v("apply_project", min(75, 40 + 8 * bscore), cat, name, [best], f"Evaluate {name} in {best} (shared stack/purpose terms: {bscore}).")
+    if rp:
+        return _apply(name, cat, rp)
     if (m.get("stars") or 0) >= 500 or len(terms) >= 2:
         return _v("park", min(fit, 45), cat, name, [], f"{name} is of interest but has no current fit; park in NSB.")
     return _v("skip", 15, cat, name, [], f"No fit found for {name}: no harness or project overlap in its description.", "WHY NOT: no overlap with manifest.")
@@ -200,7 +193,7 @@ def heuristic_named(manifest, it, m, ov):
 
 def heuristic(manifest, r):
     it = r["item"]
-    return heuristic_practice(manifest, it, r.get("ov")) if it["type"] == "practice" else heuristic_named(manifest, it, r.get("meta"), r.get("ov"))
+    return heuristic_practice(manifest, it, r.get("ov")) if it["type"] == "practice" else heuristic_named(manifest, it, r.get("meta"), r.get("ov"), r.get("rp"))
 
 
 # ---------------------------------------------------------------- LLM backend
@@ -268,8 +261,28 @@ def call_replay(cfg, packet):
 CALLS = {"anthropic": call_anthropic, "openai": call_openai}
 
 
-def validate(v, cfg, primary=""):
-    """Normalise one item verdict (accepts compact LLM keys). Raises ValueError on an unusable verdict."""
+def _repos(raw, candidates):
+    out, seen = [], set()
+    for x in (raw if isinstance(raw, list) else [])[:6]:
+        try:
+            name = str(x.get("repo") or x.get("n") or "").strip()
+            key = name.lower()
+            if candidates is not None:
+                if key not in candidates:
+                    continue
+                name = candidates[key]
+            if not name or key in seen:
+                continue
+            seen.add(key)
+            out.append({"repo": name, "fit": max(0, min(100, int(x.get("fit", x.get("f", 0))))), "how": str(x.get("how") or x.get("h") or "").strip()[:140]})
+        except Exception:
+            continue
+    return out[:3]
+
+
+def validate(v, cfg, primary="", candidates=None):
+    """Normalise one item verdict (accepts compact LLM keys). candidates = {lowercase repo: name} offered for the row: repos outside it are
+    dropped and an apply_project left with no valid repo becomes park. Raises ValueError on an unusable verdict."""
     if not isinstance(v, dict):
         raise ValueError("bad verdict")
     v = dict(v)
@@ -283,11 +296,22 @@ def validate(v, cfg, primary=""):
            "targets": [str(t) for t in (v.get("targets") or v.get("t") or [])][:4], "summary": str(v.get("summary") or v.get("s") or "").strip(),
            "note": str(v.get("note") or v.get("n") or "").strip(),
            "artifact": {"kind": kind if kind in FORMS else "none", "title": a.get("title") or a.get("t") or "", "body": a.get("body") or a.get("b") or ""}}
+    out["repos"] = _repos(v.get("repos", v.get("r")), candidates)
+    if out["repos"] and not out["targets"]:
+        out["targets"] = [x["repo"] for x in out["repos"]]
+    if verdict == "apply_project" and candidates is not None and not out["repos"]:
+        out.update(verdict="park", fit=min(out["fit"], 35), note=(out["note"] + " [apply_project had no valid target repo]").strip())
     if out["category"] not in cfg["notion"]["categories"]:
         out["category"] = "Other"
     if verdict == "skip" and not (out["summary"] or out["note"]):
         raise ValueError("skip requires a written reason")
     return out
+
+
+def cands(r):
+    if "rp" not in r:
+        return None
+    return {c["repo"].lower(): c["repo"] for c in r.get("rp") or []}
 
 
 def judge(cfg, backend, packet, manifest, rows):
@@ -312,7 +336,7 @@ def judge(cfg, backend, packet, manifest, rows):
         by_id = {int(x.get("i", -1)): x for x in arr if isinstance(x, dict)}
         for r in rows:
             try:
-                out[r["item"]["key"]] = validate(by_id[r["id"]], cfg, r["item"]["name"])
+                out[r["item"]["key"]] = validate(by_id[r["id"]], cfg, r["item"]["name"], cands(r))
             except Exception:
                 pass  # missing/invalid row -> heuristic below
     for r in rows:

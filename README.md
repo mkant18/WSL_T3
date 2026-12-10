@@ -24,6 +24,7 @@ North star and Phase 2 plan: [docs/ROADMAP.md](docs/ROADMAP.md).
 ## Commands
 | | |
 |---|---|
+| `wsl-t3 refresh-index` | rebuilds the manifest + repo profiles (`profiles:` in config.yaml): recently active repos with domain/stack/goal. `apply_project` verdicts name target repos with a per-repo fit; `doctor` reports profile count and freshness |
 | `wsl-t3 ingest <url> [--dry-run] [--force] [--backend auto\|openrouter\|anthropic\|openai\|openai_compat\|heuristic]` | full pipeline; re-ingest = cache hit, 0 tokens |
 | `wsl-t3 ingest <url> --prepare` then `wsl-t3 finalize <reel> <json-array\|-> [--ids k1,k2] [--billed N]` | let the calling T3/Claude thread be the judge; verdict is a JSON array, one entry per item row |
 | `wsl-t3 refresh-index [--force]` | rebuild `state/context_manifest.md` (stat/HEAD fingerprint; no-op if unchanged) |

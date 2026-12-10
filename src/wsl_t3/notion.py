@@ -22,7 +22,7 @@ def item_payload(cfg, reel, it, v, meta=None, parent_ref=None, seen_in=()):
     return {"key": it["key"], "parent_key": "reel:" + reel["shortcode"], "item_type": it["type"],
             "title": f"{it['name']}: {LABELS[v['verdict']]}"[:100], "source_url": reel["url"],
             "tool_url": it.get("url") or reel["url"], "category": v["category"], "fit_score": v["fit"],
-            "target": ", ".join(v["targets"]) or "-", "summary": v["summary"][:400], "note": v.get("note", "")[:600],
+            "target": ", ".join(v["targets"]) or "-", "repos": v.get("repos", []), "summary": v["summary"][:400], "note": v.get("note", "")[:600],
             "status": n["statuses"][v["verdict"]], "verdict": v["verdict"], "parent_ref": ref_url(parent_ref) if parent_ref else "",
             "seen_in": list(seen_in), "stars": (meta or {}).get("stars")}
 
@@ -54,6 +54,8 @@ def validate_payload(cfg, p):
     if not errs:
         if not (isinstance(p["fit_score"], int) and 0 <= p["fit_score"] <= 100):
             errs.append("fit_score must be int 0-100")
+        if not all(isinstance(r, dict) and r.get("repo") and isinstance(r.get("fit"), int) and 0 <= r["fit"] <= 100 for r in p.get("repos", [])):
+            errs.append("repos must be [{repo, fit 0-100, how}]")
         if p["category"] not in cfg["notion"]["categories"]:
             errs.append(f"category not in {cfg['notion']['categories']}")
         if p["status"] not in cfg["notion"]["statuses"].values():
@@ -75,6 +77,8 @@ def body_full(p):
     if p["item_type"] != "reel":
         lines += [f"Item: {p['item_type']} {p['tool_url']}",
                   f"Category: {p['category']} | Fit: {p['fit_score']} | Verdict: {p['verdict']} | Target: {p['target']}"]
+        if p.get("repos"):
+            lines += ["", "## Per-repo fit"] + [f"- {r['repo']}: fit {r['fit']}" + (f" - {r['how']}" if r.get("how") else "") for r in p["repos"]]
         if p.get("note"):
             lines += ["", "## Why / How to integrate" if p["item_type"] == "practice" else "## Rationale", p["note"]]
     else:
@@ -93,8 +97,9 @@ def command(cfg, p, dry_run=False):
     cmd = list(n["wrapper"]) + envp + ["nsb", "save", p["title"], "--content", body_full(p), "--json",
            "--kind", n["pattern_kind"] if practice else n["kind"], "--status", p["status"], "--confidence", conf, "--source", p["source_url"],
            "--tag", n["tag"], "--tag", p["verdict"].replace("_", "-"), "--tag", {"reel": "reel-parent", "practice": "practice"}.get(p["item_type"], "item")]
-    if p["verdict"] == "apply_project" and p["target"] not in ("", "-"):
-        cmd += ["--tag", "project-" + p["target"].split(",")[0].strip().lower().replace(" ", "-")]  # Project is a relation (needs a Notion id)
+    if p["verdict"] == "apply_project":  # Project is a relation (needs a Notion id): one tag per target repo instead
+        for t in ([r["repo"] for r in p.get("repos", [])] or ([] if p["target"] in ("", "-") else p["target"].split(",")))[:3]:
+            cmd += ["--tag", "project-" + t.strip().lower().replace(" ", "-")]
     if dry_run:
         cmd.append("--dry-run")
     return cmd

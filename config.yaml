@@ -22,7 +22,6 @@ paths:
 
 manifest:
   max_tokens: 800
-  max_projects: 8
   project_allowlist: []                 # empty = top-N by git recency
   project_exclude: [wsl_t3, _zotero-research]
 
@@ -32,6 +31,24 @@ acquire:
   whisper_model: small
   whisper_device: auto                  # auto|cuda|cpu
   caption_min_words: 120                # skip whisper when caption alone is this rich
+
+profiles:                               # repo-aware fit: local, 0 LLM tokens (src/wsl_t3/profiles.py)
+  window_days: 90                       # a repo is "active" if its last commit is this recent
+  max_repos: 12                         # profiled repos shown to the judge (newest first)
+  top_n: 3                              # candidate repos offered per item
+  min_score: 3.0                        # select() floor; below = no candidate repo
+  domain_bonus: 2.0                     # x(1+ln cluster size): many same-domain repos => stronger domain fit
+  terms_per_repo: 60
+  send_goals: true                      # false: judge sees repo names/domains/stack only, never README-derived goals
+  domains:                              # lexicon: a repo/item gets a domain tag from >=2 / >=1 hits
+    legal: [legal, law, lawyer, contract, contracts, clause, clauses, statute, court, litigation, brief, brief, counsel, compliance, regulatory, nda, redline, case, caselaw, attorney]
+    web: [react, nextjs, frontend, browser, css, html, website, webapp, vite, svelte, tailwind, component]
+    data: [dataset, pandas, sql, etl, analytics, warehouse, dashboard, notebook, parquet, spark]
+    ml: [model, training, inference, embedding, embeddings, llm, prompt, neural, transformer, fine-tuning]
+    agents: [agent, agents, skill, skills, claude, mcp, hooks, subagent, codex, harness, prompts]
+    infra: [docker, kubernetes, terraform, deploy, ci, pipeline, devops, cloud, aws, server]
+    finance: [finance, trading, portfolio, accounting, ledger, invoice, tax, budget, stock]
+    docs: [documentation, markdown, pdf, writing, notes, wiki, citation, research, paper]
 
 llm:
   backend: auto                         # auto = OPENROUTER_API_KEY, else ANTHROPIC_API_KEY, else heuristic

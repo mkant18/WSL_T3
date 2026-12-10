@@ -54,6 +54,7 @@ def stage(cfg, reel, it, v, meta, payload, date):
     safe_path(cfg, d.name, "proposal.md").write_text(
         f"# {LABELS[v['verdict']]}: {it['name']}  (fit {v['fit']})\n\n- Reel: {reel['url']}\n- Item: {it['type']} {payload['tool_url']}\n"
         f"- Target: {payload['target']}\n- Category: {v['category']}\n\n{v['summary']}\n\n"
+        + ("## Per-repo fit\n" + "\n".join(f"- {r['repo']}: {r['fit']}" + (f" - {r['how']}" if r.get("how") else "") for r in v["repos"]) + "\n\n" if v.get("repos") else "")
         + (f"## Why / How to integrate\n{v['note']}\n\n" if v.get("note") else "")
         + f"Artifact: `{name}` (staged only; nothing applied to live projects/harness).\nApprove by copying it manually.\n")
     return str(d)

@@ -1,0 +1,17 @@
+{
+  "_fixture": true,
+  "full_name": "acme/clause-diff",
+  "description": "Clause-level contract diff and risk flags for legal review.",
+  "stars": 1800,
+  "language": "Python",
+  "topics": [
+    "legal",
+    "contracts",
+    "nda",
+    "compliance"
+  ],
+  "license": "MIT",
+  "pushed_at": "2026-11-28",
+  "archived": false,
+  "readme": "clause-diff compares contract drafts clause by clause, flags risky changes and produces a summary for a lawyer or counsel. Supports NDA review and compliance checks on legal documents."
+}
