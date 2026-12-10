@@ -20,6 +20,23 @@ must print `gain>=3 ... PASS`. If it prints FAIL, the tool is not adopted and no
 Both PASS the gate (gain 9 >= 3). **Default = Tier 0** (fetch is the whole win; zero Docker). Docker (Tier 1/2) is installed with socket activation (`docker.service` disabled, `docker.socket` enabled; verified daemon starts on first `docker info`) and is kept only for the `search` tool.
 Registration is deferred until this branch is merged (the launcher path must exist on `main`): `claude mcp add -s user sharp-fetch -- ~/dev/wsl_t3/scripts/sharp-fetch-mcp`.
 
+## Token efficiency (measured, same 20 URLs, mean tokens per successfully fetched page)
+| fetcher | pages | mean tokens/page | max | schema tokens/session |
+|---|--:|--:|--:|--:|
+| raw HTTP baseline (what an agent would otherwise ingest) | 6 | 37,008 | 76,716 | 0 |
+| Docker sharp-search (40k-char pages) | 16 | 2,862 | 9,771 | 252 |
+| **native shim, 8k-char pages + offset** | **16** | **1,807** | 3,345 | **95** |
+
+Native wins on tokens (-37% per page, -62% schema), pages (tie) and ops (no daemon); Docker is ~0.06 s faster median (warm container), immaterial. A first shim draft had no `tools/list` and uncapped pages (max 12.5k tokens); both fixed, and `fetchbench` now **gates on mean tokens <= 2500 and schema <= 150**, not just page count.
+
+**Default = native `sharp-fetch`.** Docker `sharp-search` is opt-in (`--with-search`) because registering it re-adds ~250 schema tokens to every session for a `search` tool the built-in WebSearch already roughly covers; keep it installed, enable per project when search quality matters.
+
+## What's next (after you open + merge the PR)
+1. `bash scripts/post_merge_setup.sh --dry-run` to preview, then `bash scripts/post_merge_setup.sh` (add `--with-search`, `--reboot-wsl` as wanted). It: syncs the harness, enables `docker.service` at boot, adds you to the `docker` group, pre-pulls the pinned image, registers the Task Scheduler entry `WSL_T3 Docker Boot` (UAC prompt; sits beside `Boot WSL2 T3Code`, which already boots WSL), registers the MCP(s), and prints the gate output.
+2. One `wsl --shutdown` activates the docker group everywhere (the script can do it with `--reboot-wsl`).
+3. Replace `fixtures/blocked_urls.txt` seeds with URLs WebFetch actually failed on for you; re-run the gate.
+4. Follow-ups (not built): `wsl-t3 doctor` check for the MCP + docker; a routing line in the `wsl-t3` self block ("WebFetch blocked -> use sharp-fetch fetch") if agents don't pick it up on their own (budget: <=1 line of the 150-token cap).
+
 ## Tiers (use the first that works)
 **Tier 0, no Docker at all (try first, 30 min).** `fetch.py` is 399 lines needing only `curl_cffi` + `lxml` (+ an optional compiled Deno `challenge` binary for JS bot checks). Fetch is the part that beat the built-in tool; search needs SearXNG and can stay on built-in WebSearch. Run `fetch.py` natively from a throwaway `uv` env under `state/` and bench it. Pass => no Docker, no daemon, ~50 MB, done. Fail on JS-challenge pages => Tier 1.
 

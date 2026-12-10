@@ -14,6 +14,8 @@ import sys
 import time
 import urllib.request
 
+from . import tokens
+
 MIN_CHARS = 400
 WALLS = ("just a moment", "enable javascript", "captcha", "access denied", "verify you are human", "are you a robot", "attention required")
 
@@ -61,6 +63,9 @@ class Mcp:
             return ""
         return "".join(c.get("text", "") for c in m["result"].get("content", []))
 
+    def schema_tokens(self) -> int:
+        return tokens.count(json.dumps(self._rpc("tools/list", {}).get("result", {}).get("tools", [])))
+
     def close(self):
         self.p.terminate()
 
@@ -68,13 +73,16 @@ class Mcp:
 def run(urls, fetchers):
     res = {}
     for name, fn in fetchers.items():
-        wins, times = 0, []
+        wins, times, toks = 0, [], []
         for u in urls:
             t = time.monotonic()
-            good = ok(fn(u))
+            text = fn(u)
             times.append(time.monotonic() - t)
-            wins += good
-        res[name] = {"ok": wins, "n": len(urls), "median_s": round(statistics.median(times), 2)}
+            if ok(text):
+                wins += 1
+                toks.append(tokens.count(text))
+        res[name] = {"ok": wins, "n": len(urls), "median_s": round(statistics.median(times), 2),
+                     "mean_tokens": int(statistics.mean(toks)) if toks else 0, "max_tokens": max(toks, default=0)}
     return res
 
 
@@ -82,18 +90,23 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("urls")
     ap.add_argument("--mcp", required=True, help="stdio command of the MCP server exposing a 'fetch' tool")
+    ap.add_argument("--max-mean-tokens", type=int, default=2500, help="MCP mean tokens per fetched page must not exceed this")
+    ap.add_argument("--max-schema-tokens", type=int, default=150, help="tool-definition tokens the MCP adds to every session")
     ap.add_argument("--margin", type=int, default=3, help="MCP must fetch at least this many more pages than baseline")
     a = ap.parse_args(argv)
     urls = [l.strip() for l in open(a.urls) if l.strip() and not l.startswith("#")]
     mcp = Mcp(a.mcp)
+    schema = mcp.schema_tokens()
     try:
         res = run(urls, {"baseline_http": baseline, "mcp": mcp.fetch})
     finally:
         mcp.close()
+    res["mcp"]["schema_tokens"] = schema
     print(json.dumps(res, indent=2))
     gain = res["mcp"]["ok"] - res["baseline_http"]["ok"]
-    print(f"gain={gain} pages (need >= {a.margin}): {'PASS' if gain >= a.margin else 'FAIL'}")
-    return 0 if gain >= a.margin else 1
+    good = gain >= a.margin and res["mcp"]["mean_tokens"] <= a.max_mean_tokens and schema <= a.max_schema_tokens
+    print(f"gain={gain} pages (need >= {a.margin}), mean_tokens={res['mcp']['mean_tokens']} (<= {a.max_mean_tokens}), schema_tokens={schema} (<= {a.max_schema_tokens}): {'PASS' if good else 'FAIL'}")
+    return 0 if good else 1
 
 
 if __name__ == "__main__":
