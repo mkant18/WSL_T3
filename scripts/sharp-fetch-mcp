@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Tier 0: fetch-only MCP, no Docker, no daemon, no venv in the repo (uv caches the pinned deps). Idle cost = 0 (process lives with the session).
+# --warm: resolve + cache deps without serving (post_merge_setup runs it so the first real MCP start is instant).
+set -euo pipefail
+here="$(dirname "$(readlink -f "$0")")"
+run() { uv run --quiet --no-project --with "curl_cffi==0.17.1" --with "lxml==6.2.1" python "$@"; }
+[ "${1:-}" = "--warm" ] && exec uv run --quiet --no-project --with "curl_cffi==0.17.1" --with "lxml==6.2.1" python -c "import curl_cffi, lxml"
+run "$here/../vendor/sharp-fetch/mcp_shim.py"

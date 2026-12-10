@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Router MCP "web": fetch (native, no Docker) + search (lazy Docker). Fixed ~150-token schema. --warm pre-resolves deps.
+set -euo pipefail
+here="$(dirname "$(readlink -f "$0")")"
+U=(uv run --quiet --no-project --with "curl_cffi==0.17.1" --with "lxml==6.2.1" python)
+[ "${1:-}" = "--warm" ] && exec "${U[@]}" -c "import curl_cffi, lxml"
+exec "${U[@]}" "$here/../vendor/sharp-fetch/web_gateway.py"

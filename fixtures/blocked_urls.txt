@@ -1,0 +1,21 @@
+# Seed list of bot-protected / JS-heavy pages. Replace with URLs WebFetch actually failed on for you.
+https://www.reddit.com/r/programming/top/
+https://www.reddit.com/r/LocalLLaMA/
+https://medium.com/@karpathy
+https://www.nytimes.com/section/technology
+https://www.linkedin.com/company/anthropic
+https://www.glassdoor.com/Reviews/index.htm
+https://www.zillow.com/
+https://www.indeed.com/jobs?q=python
+https://www.crunchbase.com/organization/openai
+https://www.quora.com/topic/Artificial-Intelligence
+https://www.bloomberg.com/technology
+https://www.g2.com/categories/crm
+https://www.cloudflare.com/learning/
+https://stackoverflow.com/questions/tagged/python
+https://www.walmart.com/
+https://www.etsy.com/
+https://www.imdb.com/chart/top/
+https://www.tripadvisor.com/
+https://news.ycombinator.com/
+https://en.wikipedia.org/wiki/Web_scraping
