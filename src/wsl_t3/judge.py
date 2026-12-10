@@ -303,10 +303,12 @@ def validate(v, cfg, primary="", candidates=None):
            "note": str(v.get("note") or v.get("n") or "").strip(),
            "artifact": {"kind": kind if kind in FORMS else "none", "title": a.get("title") or a.get("t") or "", "body": a.get("body") or a.get("b") or ""}}
     out["repos"] = _repos(v.get("repos", v.get("r")), candidates)
-    if out["repos"] and not out["targets"]:
+    if verdict == "apply_project" and candidates is not None:
+        out["targets"] = [x["repo"] for x in out["repos"]]  # LLM's free-form t is untrusted: only validated repos survive
+        if not out["repos"]:
+            out.update(verdict="park", fit=min(out["fit"], 35), targets=[], note=(out["note"] + " [apply_project had no valid target repo]").strip())
+    elif out["repos"] and not out["targets"]:
         out["targets"] = [x["repo"] for x in out["repos"]]
-    if verdict == "apply_project" and candidates is not None and not out["repos"]:
-        out.update(verdict="park", fit=min(out["fit"], 35), note=(out["note"] + " [apply_project had no valid target repo]").strip())
     if out["category"] not in cfg["notion"]["categories"]:
         out["category"] = "Other"
     if verdict == "skip" and not (out["summary"] or out["note"]):

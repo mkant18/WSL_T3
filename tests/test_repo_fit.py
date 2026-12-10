@@ -101,6 +101,16 @@ def test_llm_apply_without_valid_repo_downgrades_to_park(cfg, tmp_path, monkeypa
     assert v["verdict"] == "park" and v["fit"] <= 35 and v["repos"] == []
 
 
+def test_validate_drops_hallucinated_targets(cfg):
+    v = judge.validate({"v": "a", "t": ["ghost-repo"], "r": [{"n": "real", "f": 80, "h": "x"}]}, cfg, "item", {"real": "real"})
+    assert v["verdict"] == "apply_project" and v["targets"] == ["real"]
+
+
+def test_validate_no_valid_repo_parks_with_empty_targets(cfg):
+    v = judge.validate({"v": "a", "t": ["ghost-repo"], "r": [{"n": "ghost", "f": 80, "h": "x"}]}, cfg, "item", {"real": "real"})
+    assert v["verdict"] == "park" and v["targets"] == [] and v["repos"] == []
+
+
 def test_validate_back_compat_without_repos(cfg):
     v = judge.validate({"verdict": "apply_project", "fit": 60, "summary": "s", "targets": ["old-proj"]}, cfg)  # pre-#3 shape, no candidates
     assert v["verdict"] == "apply_project" and v["repos"] == [] and v["targets"] == ["old-proj"]
