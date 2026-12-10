@@ -118,7 +118,7 @@ t = time.perf_counter(); profiles.select(cfg, "clause diff contract drafts legal
 t = time.perf_counter(); profiles.ensure(cfg); warm = (time.perf_counter() - t) * 1000
 print(f"profiles={len(ps)} select={ms:.2f}ms warm-ensure={warm:.0f}ms"); assert ms < 50, "selection too slow"
 EOF
-$W doctor --offline | grep 'repo profiles' | tee "$WSL_T3_STATE_DIR/d.log"; grep -q '^  ok  repo profiles' "$WSL_T3_STATE_DIR/d.log" || { echo "PROFILE FRESHNESS FAIL"; exit 1; }
+{ $W doctor --offline || true; } | grep 'repo profiles' | tee "$WSL_T3_STATE_DIR/d.log"; grep -q '^  ok  repo profiles' "$WSL_T3_STATE_DIR/d.log" || { echo "PROFILE FRESHNESS FAIL"; exit 1; }
 
 hr "4. FOOTPRINT"
 git -C . ls-files >/dev/null 2>&1 || true

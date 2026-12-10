@@ -41,7 +41,7 @@ profiles:                               # repo-aware fit: local, 0 LLM tokens (s
   terms_per_repo: 60
   send_goals: true                      # false: judge sees repo names/domains/stack only, never README-derived goals
   domains:                              # lexicon: a repo/item gets a domain tag from >=2 / >=1 hits
-    legal: [legal, law, lawyer, contract, contracts, clause, clauses, statute, court, litigation, brief, brief, counsel, compliance, regulatory, nda, redline, case, caselaw, attorney]
+    legal: [legal, law, lawyer, contract, contracts, clause, clauses, statute, court, litigation, brief, counsel, compliance, regulatory, nda, redline, case, caselaw, attorney]
     web: [react, nextjs, frontend, browser, css, html, website, webapp, vite, svelte, tailwind, component]
     data: [dataset, pandas, sql, etl, analytics, warehouse, dashboard, notebook, parquet, spark]
     ml: [model, training, inference, embedding, embeddings, llm, prompt, neural, transformer, fine-tuning]

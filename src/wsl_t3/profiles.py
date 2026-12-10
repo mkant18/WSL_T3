@@ -138,7 +138,7 @@ def status(cfg):
     dirs = {d.name: d for d in project_dirs(cfg)}
     today = datetime.date.today()
     cut = (today - datetime.timedelta(days=cfg["profiles"]["window_days"])).isoformat()
-    live = [p for p in old.values() if p["last"] and p["last"] >= cut and p["name"] in dirs][: cfg["profiles"]["max_repos"]]
+    live = sorted((p for p in old.values() if p["last"] and p["last"] >= cut and p["name"] in dirs), key=lambda p: (p["last"], p["name"]), reverse=True)[: cfg["profiles"]["max_repos"]]
     stale = [p["name"] for p in live if p["fp"] != _fp(dirs[p["name"]])]
     age = max((today - datetime.date.fromisoformat(p["at"])).days for p in live) if live else 0
     return len(live), {k: len(v) for k, v in clusters(live).items()}, age, stale
