@@ -1,5 +1,8 @@
 """On-demand skills (grill-me, wayfinder): frontmatter, token budgets, plan-only invariant. Plus fetchbench classifier."""
+import json
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -32,3 +35,30 @@ def test_fetchbench_classifier():
     assert not fetchbench.ok("short")
     assert not fetchbench.ok("Just a moment..." + "x" * 500)
     assert not fetchbench.ok(None)
+
+
+HOOK = ROOT / "harness/hooks/web_fallback.py"
+
+
+def _hook(payload):
+    r = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload), capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"] if r.stdout else None
+
+
+def test_web_fallback_hook():
+    assert "mcp__web__fetch" in _hook({"tool_name": "WebFetch", "hook_event_name": "PostToolUse", "tool_response": "Request failed with status code 403"})
+    assert "mcp__web__search" in _hook({"tool_name": "WebSearch", "hook_event_name": "PostToolUseFailure", "error": "boom"})
+    assert _hook({"tool_name": "WebFetch", "hook_event_name": "PostToolUse", "tool_response": "word " * 500}) is None
+    assert _hook({"tool_name": "Bash", "tool_response": "403"}) is None
+    snippet = json.loads((ROOT / "harness/hooks/web-fallback.json").read_text())
+    assert set(snippet["hooks"]) == {"PostToolUse", "PostToolUseFailure"}
+
+
+def test_web_gateway_schema_is_lean_and_offline():
+    """tools/list needs no network and no Docker; two typed tools, <= 180 schema tokens."""
+    req = '{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n'
+    r = subprocess.run([str(ROOT / "scripts/web-gateway-mcp")], input=req, capture_output=True, text=True, timeout=120)
+    tools = json.loads(r.stdout.splitlines()[0])["result"]["tools"]
+    assert [t["name"] for t in tools] == ["fetch", "search"]
+    assert tokens.count(json.dumps(tools)) <= 180

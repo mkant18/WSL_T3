@@ -31,6 +31,10 @@ Native wins on tokens (-37% per page, -62% schema), pages (tie) and ops (no daem
 
 **Default = native `sharp-fetch`.** Docker `sharp-search` is opt-in (`--with-search`) because registering it re-adds ~250 schema tokens to every session for a `search` tool the built-in WebSearch already roughly covers; keep it installed, enable per project when search quality matters.
 
+## Router (supersedes the separate sharp-fetch / sharp-search registrations)
+One MCP, `web`, with typed `fetch` (native, in-process) and `search` (Docker, started lazily on first search; clean "use WebSearch instead" error if Docker is down). Measured: schema 167 tokens total (vs 100 fetch-only, 252 Docker-only, ~350 both registered), fetch 16/20 pages at 1,754 mean tokens, cold search returns results, Docker-stopped search returns an actionable error.
+**Call-likelihood finding (headless `claude -p`, sonnet):** with the MCP connected but no hint, the model used `mcp__web__*` in 0 of 3 prompts (it went WebFetch/curl; MCP tools are deferred behind ToolSearch, so a router alone does not make them more likely to be called). With the PostToolUse hook `harness/hooks/web_fallback.py` (fires only when WebFetch/WebSearch fails, is blocked or returns <200 chars; 0 idle tokens), 2 of 2 blocked-site prompts fell through to `mcp__web__fetch`. The hook, not the router, is the call-likelihood lever. Not yet active: hooks are never auto-merged into settings; add `harness/hooks/web-fallback.json` to `~/.claude/settings.json`.
+
 ## What's next (after you open + merge the PR)
 1. `bash scripts/post_merge_setup.sh --dry-run` to preview, then `bash scripts/post_merge_setup.sh` (add `--with-search`, `--reboot-wsl` as wanted). It: syncs the harness, enables `docker.service` at boot, adds you to the `docker` group, pre-pulls the pinned image, registers the Task Scheduler entry `WSL_T3 Docker Boot` (UAC prompt; sits beside `Boot WSL2 T3Code`, which already boots WSL), registers the MCP(s), and prints the gate output.
 2. One `wsl --shutdown` activates the docker group everywhere (the script can do it with `--reboot-wsl`).

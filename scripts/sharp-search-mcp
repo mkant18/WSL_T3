@@ -5,7 +5,9 @@
 set -euo pipefail
 IMG="${SHARP_SEARCH_IMAGE:-ghcr.io/belluxx/sharp-search-mcp:1.2.1}"   # pinned: reproducible, no per-start pull
 die() { echo "sharp-search-mcp: $*" >&2; exit 69; }
+D=docker
 command -v docker >/dev/null || die "docker not found in WSL. See docs/SHARP_SEARCH_PLAN.md (Tier 1)"
-docker info >/dev/null 2>&1 || { sudo -n systemctl start docker 2>/dev/null; sleep 2; docker info >/dev/null 2>&1; } || die "docker daemon not running (try: sudo systemctl start docker)"
-docker image inspect "$IMG" >/dev/null 2>&1 || { echo "sharp-search-mcp: first run, pulling $IMG" >&2; docker pull -q "$IMG" >&2; }
-exec docker run -i --rm --pull=never --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --memory 512m "$IMG" "$@"
+docker info >/dev/null 2>&1 || D="sudo -n -u $USER -g docker env PATH=$PATH docker"   # group not active until next WSL restart
+$D info >/dev/null 2>&1 || { sudo -n systemctl start docker 2>/dev/null; sleep 2; $D info >/dev/null 2>&1; } || die "docker daemon not running (try: sudo systemctl start docker)"
+$D image inspect "$IMG" >/dev/null 2>&1 || { echo "sharp-search-mcp: first run, pulling $IMG" >&2; $D pull -q "$IMG" >&2; }
+exec $D run -i --rm --pull=never --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --memory 512m "$IMG" "$@"
