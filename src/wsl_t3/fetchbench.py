@@ -7,6 +7,7 @@ does not beat the baseline by --margin pages (the adoption gate). Needs network 
 """
 import argparse
 import json
+import select
 import shlex
 import statistics
 import subprocess
@@ -17,6 +18,7 @@ import urllib.request
 from . import tokens
 
 MIN_CHARS = 400
+RPC_TIMEOUT = 90
 WALLS = ("just a moment", "enable javascript", "captcha", "access denied", "verify you are human", "are you a robot", "attention required")
 
 
@@ -47,6 +49,8 @@ class Mcp:
         self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params}) + "\n")
         self.p.stdin.flush()
         while True:
+            if not select.select([self.p.stdout], [], [], RPC_TIMEOUT)[0]:
+                raise RuntimeError(f"MCP server silent for {RPC_TIMEOUT}s on {method}")
             line = self.p.stdout.readline()
             if not line:
                 raise RuntimeError("MCP server closed stdout")

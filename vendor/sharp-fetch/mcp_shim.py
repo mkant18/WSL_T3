@@ -10,7 +10,7 @@ import fetch  # noqa: E402
 
 PAGE = int(os.environ.get("SHARP_FETCH_PAGE_CHARS", "8000"))
 TOOLS = [{"name": "fetch", "description": "Fetch a URL as Markdown text. Use when WebFetch is blocked or empty. Long pages are paged; pass the offset it prints.",
-          "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}, "offset": {"type": "number"}}, "required": ["url"]},
+          "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}, "offset": {"type": "integer", "minimum": 0}}, "required": ["url"]},
           "annotations": {"readOnlyHint": True, "openWorldHint": True}}]
 cache = OrderedDict()
 
@@ -22,6 +22,8 @@ def get(url, offset):
         while len(cache) > 8:
             cache.popitem(last=False)
     text = cache[url]
+    if offset >= len(text):
+        return f"[end of page: offset {offset} >= length {len(text)}]"
     chunk = text[offset:offset + PAGE]
     end = offset + len(chunk)
     return chunk + (f"\n\n[more: offset={end}]" if end < len(text) else "")
@@ -39,7 +41,7 @@ def handle(m):
             return {"content": [{"type": "text", "text": get(a["url"], int(a.get("offset") or 0))}]}
         except Exception as e:  # noqa: BLE001
             return {"isError": True, "content": [{"type": "text", "text": str(e)}]}
-    return {}
+    raise KeyError(meth)
 
 
 for line in sys.stdin:
@@ -49,4 +51,8 @@ for line in sys.stdin:
         continue
     if m.get("id") is None:
         continue
-    print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": handle(m)}), flush=True)
+    try:
+        out = {"jsonrpc": "2.0", "id": m["id"], "result": handle(m)}
+    except KeyError as e:
+        out = {"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32601, "message": f"method not found: {e.args[0]}"}}
+    print(json.dumps(out), flush=True)
