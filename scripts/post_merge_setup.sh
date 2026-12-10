@@ -7,6 +7,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"; DRY=0; REBOOT=0; SKIP=0; FAIL=0
+[ "$(git branch --show-current)" != main ] && SKIP=1   # pre-merge: main lacks these files, so syncing would be pointless
 for a in "$@"; do case "$a" in --dry-run) DRY=1;; --reboot-wsl) REBOOT=1;; --skip-sync) SKIP=1;; *) echo "unknown flag $a"; exit 2;; esac; done
 IMG="${SHARP_SEARCH_IMAGE:-ghcr.io/belluxx/sharp-search-mcp:1.2.1}"
 step() { printf '\n== %s\n' "$*"; }
@@ -58,6 +59,10 @@ if [ "$GATE_OK" = 1 ] || [ "$DRY" = 1 ]; then
 else
   echo "   gate FAILED: not registering"; FAIL=1
 fi
+
+step "7. WebFetch/WebSearch fallback hook (stable symlink + idempotent merge into ~/.claude/settings.json, backed up)"
+run ln -sfn "$ROOT/harness/hooks/web_fallback.py" "$HOME/.local/bin/web_fallback.py"
+run python3 scripts/merge_hook.py harness/hooks/web-fallback.json
 
 step "result"
 if [ "$FAIL" = 0 ]; then echo "ALL STEPS OK"; else echo "SOME STEPS FAILED (see '!!' lines)"; fi

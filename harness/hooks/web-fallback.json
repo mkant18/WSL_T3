@@ -6,7 +6,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ~/dev/wsl_t3/harness/hooks/web_fallback.py"
+            "command": "python3 ~/.local/bin/web_fallback.py",
+            "timeout": 5
           }
         ]
       }
@@ -17,7 +18,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ~/dev/wsl_t3/harness/hooks/web_fallback.py"
+            "command": "python3 ~/.local/bin/web_fallback.py",
+            "timeout": 5
           }
         ]
       }
