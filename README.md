@@ -1,6 +1,8 @@
 # WSL_T3: Reel-to-Harness Intelligence Engine
 
-Drop an Instagram Reel URL. Download, transcription, repo/skill/MCP extraction, GitHub metadata and dedupe run in plain code (0 LLM tokens). One judging prompt (<= 3,000 input tokens: system + <=800-token manifest + digest + repo metadata) returns a verdict: **Upgrade Harness / Apply to Project / Park in NSB / Skip**. Actionable ones are staged in `staged/` for your review; the record goes to your Notion Second Brain via the existing `nsb` CLI.
+Drop an Instagram Reel URL. Download, transcription, repo/skill/MCP extraction, GitHub metadata and dedupe run in plain code (0 LLM tokens). One reel yields many items (3-10): repos, skills, MCPs, CLIs, and **practices** (conventions/workflows with no named tool). Each item gets its own dedupe key, GitHub enrichment, verdict and Notion note linked to a parent reel note. One batched judging prompt per reel (<= 3,000 input tokens total: system + <=800-token manifest + digest + item rows) returns a JSON array of verdicts: **Upgrade Harness / Apply to Project / Park in NSB / Skip** (a skip always carries a written reason). Items already judged cost 0 tokens and only get a "seen again in <reel>" link; unresolved items are kept as `needs_resolution`.
+
+Practices get a short **Why / How to integrate** note (why NOT, citing the manifest, or HOW: CLAUDE.md rule, hook, skill, command, workflow, config) and a draft in `staged/<date>-<slug>/`. Records go to your Notion Second Brain via `nsb`.
 
 ## Setup (WSL, 3 steps)
 ```bash
@@ -14,7 +16,7 @@ Edit `config.yaml` (cookies browser, Notion property names, paths). Secrets: Not
 | | |
 |---|---|
 | `wsl-t3 ingest <url> [--dry-run] [--force] [--backend auto\|anthropic\|heuristic]` | full pipeline; re-ingest = cache hit, 0 tokens |
-| `wsl-t3 ingest <url> --prepare` then `wsl-t3 finalize <reel> <json\|->` | let the calling T3/Claude thread be the judge (used by the skill) |
+| `wsl-t3 ingest <url> --prepare` then `wsl-t3 finalize <reel> <json-array\|-> [--ids k1,k2] [--billed N]` | let the calling T3/Claude thread be the judge; verdict is a JSON array, one entry per item row |
 | `wsl-t3 refresh-index [--force]` | rebuild `state/context_manifest.md` (stat/HEAD fingerprint; no-op if unchanged) |
 | `wsl-t3 doctor [--offline]` | verify yt-dlp, ffmpeg, gh, whisper/GPU, cookies, Doppler/nsb/Notion, skill path |
 

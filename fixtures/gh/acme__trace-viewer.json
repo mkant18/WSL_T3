@@ -1,0 +1,16 @@
+{
+  "_fixture": true,
+  "full_name": "acme/trace-viewer",
+  "description": "Timeline viewer for agent tool calls and token costs.",
+  "stars": 900,
+  "language": "Python",
+  "topics": [
+    "observability",
+    "tracing",
+    "python"
+  ],
+  "license": "MIT",
+  "pushed_at": "2026-11-20",
+  "archived": false,
+  "readme": "trace-viewer renders every tool call of a coding agent run as a timeline with token costs and failed calls marked in red. Reads JSONL transcripts. No agent integration needed."
+}

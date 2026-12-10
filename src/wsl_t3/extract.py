@@ -3,7 +3,7 @@ import re
 
 STOP = {"a", "the", "this", "that", "new", "cool", "custom", "claude", "agent", "agents", "your", "my", "one", "any",
         "every", "each", "an", "first", "second", "great", "best", "own", "same", "whole", "entire", "code", "using",
-        "called", "named", "licensed", "based", "powered", "free", "open", "source", "and", "or", "of", "for", "to", "in", "is", "it", "i", "you", "we", "skill", "skills", "mcp"}
+        "called", "named", "licensed", "based", "powered", "free", "open", "source", "and", "or", "of", "for", "to", "in", "is", "it", "i", "you", "we", "skill", "skills", "mcp", "slash"}
 BAD_OWNERS = {"features", "sponsors", "orgs", "topics", "marketplace", "about", "pricing", "login", "settings",
               "collections", "trending", "explore", "enterprise", "readme"}
 PATTERNS = {  # keyword -> pattern name
@@ -64,7 +64,7 @@ def extract(text: str) -> list[dict]:
         if r and "." not in o:
             add("repo", f"{r[0]}/{r[1]}", f"https://github.com/{r[0]}/{r[1]}", _snip(text, m))
     for m in MCP_ADD.finditer(text):
-        add("mcp", m.group(1), None, _snip(text, m))
+        add("mcp", m.group(1).rstrip(".-"), None, _snip(text, m))
     for m in MCP_NAME.finditer(text):
         n = m.group(1)
         if n.lower() not in STOP:

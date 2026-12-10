@@ -1,5 +1,6 @@
-"""NSB adapter. Writes go through the existing nsb CLI (token from Doppler); --dry-run touches nothing."""
+"""NSB adapter. One note per item + one parent note per reel. Writes go through the nsb CLI (token from Doppler); --dry-run touches nothing."""
 import json
+import re
 import subprocess
 
 from .judge import LABELS
@@ -7,32 +8,42 @@ from .judge import LABELS
 REQUIRED = ["title", "source_url", "tool_url", "category", "fit_score", "target", "summary", "status"]
 
 
-def items(cands, metas):
-    out = []
-    for c in cands:
-        if c["type"] in ("repo", "skill", "mcp", "tool", "cli"):
-            m = (metas or {}).get(c["name"].lower(), {})
-            out.append({"name": c["name"], "url": c.get("url") or "", "stars": m.get("stars"), "desc": (m.get("description") or "")[:100]})
-    return out[:12]
+def ref_url(ref):
+    """notion_ref is stored as nsb's JSON ({"url":..}) or a bare string."""
+    try:
+        j = json.loads(ref)
+        return j.get("url") or j.get("saved") or ""
+    except Exception:
+        return ref or ""
 
 
-def body(p):
-    lines = [p["summary"]]
-    if len(p.get("items", [])) > 1:
-        lines += ["", "Also in this item:"] + [f"- {i['name']} {i['url']} ({i['stars']}*) {i['desc']}".strip() for i in p["items"]]
-    return "\n".join(lines)
-
-
-def build_payload(cfg, reel, verdict, cands, metas=None):
-    prim = next((c for c in cands if c["name"] == verdict.get("primary")), None) or (cands[0] if cands else {})
-    tool_url = prim.get("url") or (reel["url"] if not prim else "")
-    tool_url = tool_url or reel["url"]
+def item_payload(cfg, reel, it, v, meta=None, parent_ref=None, seen_in=()):
     n = cfg["notion"]
-    return {"title": f"{verdict.get('primary') or 'Reel'}: {LABELS[verdict['verdict']]}"[:100],
-            "source_url": reel["url"], "tool_url": tool_url, "category": verdict["category"],
-            "fit_score": verdict["fit"], "target": ", ".join(verdict["targets"]) or "-",
-            "summary": verdict["summary"][:400], "status": n["statuses"][verdict["verdict"]],
-            "verdict": verdict["verdict"], "items": items(cands, metas)}
+    return {"key": it["key"], "parent_key": "reel:" + reel["shortcode"], "item_type": it["type"],
+            "title": f"{it['name']}: {LABELS[v['verdict']]}"[:100], "source_url": reel["url"],
+            "tool_url": it.get("url") or reel["url"], "category": v["category"], "fit_score": v["fit"],
+            "target": ", ".join(v["targets"]) or "-", "summary": v["summary"][:400], "note": v.get("note", "")[:600],
+            "status": n["statuses"][v["verdict"]], "verdict": v["verdict"], "parent_ref": ref_url(parent_ref) if parent_ref else "",
+            "seen_in": list(seen_in), "stars": (meta or {}).get("stars")}
+
+
+def parent_payload(cfg, reel, children):
+    """children: [{item fields + verdict (or None) + notion_ref + seen}]"""
+    n = cfg["notion"]
+    judged = [c for c in children if c.get("verdict")]
+    best = max(judged, key=lambda c: c["verdict"]["fit"]) if judged else None
+    head = re.sub(r"\s+", " ", re.sub(r"#\w+", "", reel["caption"])).strip()[:55] or reel["shortcode"]
+    lines = []
+    for c in children:
+        v = c.get("verdict")
+        tag = (f"{LABELS[v['verdict']]} fit={v['fit']}" if v else c["status"].replace("_", " "))
+        lines.append(f"- [{c['type']}] {c['name']}: {tag}" + (" (seen in an earlier reel)" if c.get("seen") else "") +
+                     (f" -> {ref_url(c['notion_ref'])}" if c.get("notion_ref") else "") + (f" | {v['summary'][:90]}" if v else ""))
+    return {"key": "reel:" + reel["shortcode"], "parent_key": "", "item_type": "reel", "title": f"Reel: {head} ({len(children)} items)"[:100],
+            "source_url": reel["url"], "tool_url": reel["url"], "category": "Other", "fit_score": best["verdict"]["fit"] if best else 0,
+            "target": "-", "summary": (f"{len(children)} items; best: {best['name']} ({LABELS[best['verdict']['verdict']]})" if best else f"{len(children)} items"),
+            "note": "", "status": n["parent_status"], "verdict": best["verdict"]["verdict"] if best else "park", "parent_ref": "",
+            "seen_in": [], "children": lines}
 
 
 def validate_payload(cfg, p):
@@ -52,27 +63,36 @@ def validate_payload(cfg, p):
                 errs.append(f"{k} must be a URL")
         if len(p["title"]) > 100:
             errs.append("title too long")
+        if p.get("item_type") == "practice" and not p.get("note"):
+            errs.append("practice note missing (Why / How to integrate)")
     if errs:
         raise ValueError("invalid NSB payload: " + "; ".join(errs))
     return True
 
 
 def body_full(p):
-    lines = [p["summary"], "", f"Reel: {p['source_url']}", f"Repo/Tool: {p['tool_url']}",
-             f"Category: {p['category']} | Fit: {p['fit_score']} | Verdict: {p['verdict']} | Target: {p['target']}"]
-    if len(p.get("items", [])) > 1:
-        lines += ["", "Also in this item:"] + [f"- {i['name']} {i['url']} ({i['stars']}*) {i['desc']}".strip() for i in p["items"]]
+    lines = [p["summary"], "", f"Reel: {p['source_url']}"] + ([f"Parent reel note: {p['parent_ref']}"] if p.get("parent_ref") else [])
+    if p["item_type"] != "reel":
+        lines += [f"Item: {p['item_type']} {p['tool_url']}",
+                  f"Category: {p['category']} | Fit: {p['fit_score']} | Verdict: {p['verdict']} | Target: {p['target']}"]
+        if p.get("note"):
+            lines += ["", "## Why / How to integrate" if p["item_type"] == "practice" else "## Rationale", p["note"]]
+    else:
+        lines += ["", "## Items"] + p.get("children", [])
+    if p.get("seen_in"):
+        lines += ["", "Also seen in: " + ", ".join(p["seen_in"])]
+    lines += ["", "wsl-t3-key: " + p["key"]]
     return "\n".join(lines)
 
 
 def command(cfg, p, dry_run=False):
     n = cfg["notion"]
     envp = ["env"] + [f"{k}={v}" for k, v in n.get("env", {}).items()]
-    kind = n["pattern_kind"] if p["category"] == "Workflow Pattern" else n["kind"]
+    practice = p["item_type"] == "practice" or p["category"] == "Workflow Pattern"
     conf = "high" if p["fit_score"] >= n["confidence"]["high"] else "medium" if p["fit_score"] >= n["confidence"]["medium"] else "low"
     cmd = list(n["wrapper"]) + envp + ["nsb", "save", p["title"], "--content", body_full(p), "--json",
-           "--kind", kind, "--status", p["status"], "--confidence", conf, "--source", p["source_url"],
-           "--tag", n["tag"], "--tag", p["verdict"].replace("_", "-")]
+           "--kind", n["pattern_kind"] if practice else n["kind"], "--status", p["status"], "--confidence", conf, "--source", p["source_url"],
+           "--tag", n["tag"], "--tag", p["verdict"].replace("_", "-"), "--tag", {"reel": "reel-parent", "practice": "practice"}.get(p["item_type"], "item")]
     if p["verdict"] == "apply_project" and p["target"] not in ("", "-"):
         cmd += ["--tag", "project-" + p["target"].split(",")[0].strip().lower().replace(" ", "-")]  # Project is a relation (needs a Notion id)
     if dry_run:
@@ -84,20 +104,36 @@ def _run(cmd, timeout=60):
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
 
-def find_existing(cfg, urls):
-    """Dedup by Reel/Repo URL via nsb search (read-only). Returns page ref or None."""
-    for u in urls:
-        r = _run(list(cfg["notion"]["wrapper"]) + ["nsb", "search", "--json", "--limit", "3", u], 30)
-        if r.returncode == 0 and u in r.stdout:
-            try:
-                hits = json.loads(r.stdout)
-                hits = hits.get("results", hits) if isinstance(hits, dict) else hits
-                for h in hits:
-                    if u in json.dumps(h):
-                        return h.get("path") or h.get("id") or h.get("url") or "existing"
-            except Exception:
-                return "existing"
+def find_existing(cfg, key):
+    """Dedup by the wsl-t3-key marker via nsb search (read-only). Returns page ref or None."""
+    marker = "wsl-t3-key: " + key
+    r = _run(list(cfg["notion"]["wrapper"]) + ["nsb", "search", "--json", "--limit", "3", marker], 30)
+    if r.returncode == 0 and marker in r.stdout:
+        try:
+            hits = json.loads(r.stdout)
+            hits = hits.get("results", hits) if isinstance(hits, dict) else hits
+            for h in hits:
+                if marker in json.dumps(h):
+                    return json.dumps({"url": h.get("url") or h.get("path") or h.get("id") or "existing"})
+        except Exception:
+            return "existing"
     return None
+
+
+def append_seen(cfg, ref, text, dry_run=True):
+    """0-token 'seen again' link on an existing item note (best effort; nsb update --append)."""
+    try:
+        path = json.loads(ref).get("id") or ref_url(ref)
+    except Exception:
+        path = ref_url(ref)
+    cmd = list(cfg["notion"]["wrapper"]) + ["env"] + [f"{k}={v}" for k, v in cfg["notion"].get("env", {}).items()] + ["nsb", "update", path, "--append", text, "--json"]
+    if dry_run:
+        return {"mode": "dry-run", "command": cmd}
+    try:
+        r = _run(cmd)
+        return {"mode": "appended" if r.returncode == 0 else "append-failed", "detail": (r.stderr or "")[-120:]}
+    except Exception as e:
+        return {"mode": "append-failed", "detail": str(e)[:120]}
 
 
 def write(cfg, p, dry_run=True):
@@ -105,10 +141,20 @@ def write(cfg, p, dry_run=True):
     cmd = command(cfg, p, dry_run)
     if dry_run:
         return {"mode": "dry-run", "payload": p, "command": cmd, "ref": None}
-    ex = find_existing(cfg, [p["source_url"], p["tool_url"]])
+    ex = find_existing(cfg, p["key"])
     if ex:
         return {"mode": "duplicate", "payload": p, "ref": ex}
     r = _run(cmd)
+    if r.returncode and "old_fingerprint" in (r.stderr + r.stdout):  # nsb refused to overwrite an existing same-title page (e.g. a legacy v1 note): adopt it, never clobber
+        m = re.search(r'"id": "([^"]+)", "url": "([^"]+)"', r.stderr + r.stdout) or re.search(r'"url": "([^"]+)"', r.stderr + r.stdout)
+        if m:
+            g = m.groups()
+            return {"mode": "existing", "payload": p, "ref": json.dumps({"id": g[0], "url": g[1]} if len(g) == 2 else {"url": g[0]})}
     if r.returncode:
         raise RuntimeError("nsb save failed: " + (r.stderr or r.stdout)[-300:])
-    return {"mode": "written", "payload": p, "ref": (r.stdout.strip()[:200] or "ok")}
+    try:
+        j = json.loads(r.stdout)
+        ref = json.dumps({"id": j.get("id"), "url": j.get("url")})
+    except Exception:
+        ref = r.stdout.strip()[:200] or "ok"
+    return {"mode": "written", "payload": p, "ref": ref}

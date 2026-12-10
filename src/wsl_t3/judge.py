@@ -1,4 +1,4 @@
-"""Prompt assembly with a hard token budget, plus judge backends (anthropic | heuristic | mock)."""
+"""Batched judging: ONE prompt (<=3,000 input tokens TOTAL per reel) scores every unseen item. Backends: anthropic | heuristic | mock."""
 import json
 import os
 import re
@@ -8,63 +8,87 @@ from . import tokens
 
 VERDICTS = ["upgrade_harness", "apply_project", "park", "skip"]
 LABELS = {"upgrade_harness": "Upgrade Harness", "apply_project": "Apply to Project", "park": "Park in NSB", "skip": "Skip"}
+V1 = {"u": "upgrade_harness", "a": "apply_project", "p": "park", "s": "skip"}
+FORMS = ("skill", "claude_md", "hook", "command", "workflow", "config", "patch", "none")
 
 SYSTEM = (
-    "You triage ideas from Instagram Reels/posts for one developer's AI-agent harness and active projects. An idea may be a tool, repo, skill, MCP, plugin, convention, prompting/workflow practice, config change or habit. "
-    "You get: HARNESS/PROJECTS manifest, REEL digest, CANDIDATES (GitHub metadata), LOCAL_OVERLAPS (installed skills that look similar). "
-    "Pick exactly one verdict: upgrade_harness (improves skills/MCPs/instructions/workflows), apply_project (clearly useful to ONE named active project), "
-    "park (interesting, no current fit), skip (hype, duplicates an installed capability, stale/archived, irrelevant). "
-    "If no tool is named but the reel teaches a transferable practice, name that practice as primary (category Workflow Pattern) and judge it. Be opinionated: weak fit => park or skip. Never invent facts beyond the input. "
-    "Reply with ONLY compact JSON: "
-    '{"verdict":"upgrade_harness|apply_project|park|skip","fit":0-100,"category":"Repo|Skill|MCP Server|CLI Tool|Workflow Pattern|Other",'
-    '"primary":"<candidate name>","targets":["<harness item or project name>"],"summary":"<=40 words, actionable",'
-    '"artifact":{"kind":"skill|config|patch|none","title":"","body":"<=120 words, ready to review"}}'
+    "You triage items from ONE Instagram Reel/post for a developer's AI-agent harness and active projects. Each ITEMS row is a distinct item: "
+    "tool, repo, skill, mcp, cli, or practice (a technique/convention/workflow with no named tool). Judge EVERY row independently against MANIFEST "
+    "(installed harness + active projects) and its ov: hints (similar installed skills). "
+    "v: u=upgrade_harness (improves skills/MCPs/instructions/workflows), a=apply_project (clearly useful to ONE named active project), "
+    "p=park (interesting, no current fit), s=skip (hype, duplicates an installed capability, stale/archived, irrelevant); a skip MUST state its concrete reason in n. "
+    "For practice rows ALWAYS fill n: either WHY NOT to integrate (cite manifest evidence) or HOW (CLAUDE.md rule, hook, skill, slash command, workflow, config); "
+    "when integration is plausible give a draft in a. Be opinionated; weak fit => p or s. Never invent facts. "
+    'Reply ONLY a JSON array, one object per row: [{"i":<row id>,"v":"u|a|p|s","f":0-100,"c":"Repo|Skill|MCP Server|CLI Tool|Workflow Pattern|Other",'
+    '"t":["harness item or project"],"s":"<=25 words","n":"<=45 words why-not/how","a":{"k":"skill|claude_md|hook|command|workflow|config|none","t":"title","b":"<=100 words draft"}}]'
 )
 
-
-def cand_block(cands, metas, per_readme_chars):
-    rows = []
-    for c in cands[:4]:
-        m = metas.get(c["name"].lower())
-        if m and not m.get("error"):
-            rd = m.get("readme", "")[:per_readme_chars]
-            rows.append(f"- repo {m['full_name']} stars={m.get('stars')} lang={m.get('language')} pushed={m.get('pushed_at')} "
-                        f"lic={m.get('license')} archived={m.get('archived', False)} topics={','.join(m.get('topics', []))}: "
-                        f"{m.get('description', '')} | README: {rd}")
-        elif m:
-            rows.append(f"- repo {c['name']} UNAVAILABLE ({m.get('error')})")
-        else:
-            rows.append(f"- {c['type']} {c['name']}: {c['evidence'][:160]}")
-    return "\n".join(rows)
+CATEGORY = {"repo": "Repo", "skill": "Skill", "mcp": "MCP Server", "cli": "CLI Tool", "tool": "Other", "link": "Other", "practice": "Workflow Pattern"}
 
 
-def assemble(cfg, manifest, digest, cands, metas, overlaps):
-    L = cfg["llm"]
-    b = L["budget"]
+def _ov_names(ov):
+    return ",".join(o.split(":")[0] for o in (ov or [])[:2])
+
+
+def row_text(r, lvl):
+    """lvl 0 = richest ... 3 = minimal. Row = id|type|name|facts|ov."""
+    it, m, ov = r["item"], r.get("meta") or {}, r.get("ov")
+    rd, ds, ev = (600, 300, 120, 0), (200, 120, 60, 0), (160, 80, 40, 0)
+    rc, dc, ec, pc = rd[lvl], ds[lvl], ev[lvl], (300, 200, 120, 60)[lvl]
+    head = f"{r['id']}|{it['type']}|{it['name']}"
+    if it["type"] == "practice":
+        facts = (it.get("desc") or it.get("evidence", ""))[:pc]
+    elif m and not m.get("error"):
+        facts = (f"*{m.get('stars')} {m.get('language')} {m.get('pushed_at')} {m.get('license')}" + (" ARCHIVED" if m.get("archived") else "") +
+                 f"|{(m.get('description') or '')[:dc]}" + (f"|{(m.get('readme') or '')[:rc]}" if rc else ""))
+    elif m:
+        facts = f"UNAVAILABLE {m.get('error', '')[:40]}"
+    else:
+        facts = (it.get("evidence") or "")[:ec]
+    return f"{head}|{facts}" + (f"|ov:{_ov_names(ov)}" if ov else "")
+
+
+def assemble(cfg, manifest, digest, rows):
+    L, b = cfg["llm"], cfg["llm"]["budget"]
     sys_t = tokens.count(SYSTEM)
-    man = tokens.trim(manifest, b["manifest"])
-    dig = tokens.trim(digest, b["digest"])
-    chars = 1200
+    man, dig = tokens.trim(manifest, b["manifest"]), tokens.trim(digest, b["digest"])
+    lvl = 0
     while True:
-        cb = tokens.trim(cand_block(cands, metas, chars), b["repos"])
-        ov = "\n".join("- " + o for o in overlaps)
-        user = f"MANIFEST\n{man}\n\nREEL\n{dig}\n\nCANDIDATES\n{cb}\n\nLOCAL_OVERLAPS\n{ov or '(none)'}"
-        total = sys_t + tokens.count(user) + 8  # +8 message framing
-        if total <= L["max_input_tokens"] or (chars <= 100 and tokens.count(dig) < 60):
+        blk = "\n".join(row_text(r, lvl) for r in rows) or "(none)"
+        if tokens.count(blk) <= b["items"] or lvl == 3:
             break
-        if tokens.count(dig) > 120:
-            dig = tokens.trim(dig, int(tokens.count(dig) * 0.85))
+        lvl += 1
+    while True:
+        user = f"MANIFEST\n{man}\n\nREEL\n{dig}\n\nITEMS (id|type|name|facts|ov)\n{blk}"
+        total = sys_t + tokens.count(user) + 8  # +8 message framing
+        if total <= L["max_input_tokens"]:
+            break
+        if tokens.count(dig) > 80:
+            dig = tokens.trim(dig, int(tokens.count(dig) * 0.8))
+        elif tokens.count(man) > 200:
+            man = tokens.trim(man, int(tokens.count(man) * 0.85))
         else:
-            chars = max(100, int(chars * 0.7))
-    parts = {"system": sys_t, "manifest": tokens.count(man), "digest": tokens.count(dig),
-             "candidates+repo_meta": tokens.count(cb), "overlaps": tokens.count(ov), "framing": total - sys_t - tokens.count(user)}
+            blk = "\n".join(f"{r['id']}|{r['item']['type']}|{r['item']['name']}" for r in rows)  # names only: last resort
+            user = f"MANIFEST\n{man}\n\nREEL\n{dig}\n\nITEMS\n{blk}"
+            total = sys_t + tokens.count(user) + 8
+            break
+    parts = {"system": sys_t, "manifest": tokens.count(man), "digest": tokens.count(dig), "items": tokens.count(blk),
+             "framing": total - sys_t - tokens.count(user), "rows": len(rows), "detail_level": lvl}
     return {"system": SYSTEM, "digest": dig, "user": user, "tokens": parts, "total": total, "method": tokens.method()}
 
 
-# ---------------------------------------------------------------- backends
-CAT = {"tool": "Other", "repo": "Repo", "skill": "Skill", "mcp": "MCP Server", "cli": "CLI Tool", "pattern": "Workflow Pattern"}
+# ---------------------------------------------------------------- heuristic backend (free, deterministic)
 HARNESS_TERMS = re.compile(r"\b(skills?|mcp|claude|agents?|subagents?|hooks?|codex|slash commands?)\b")
 STACK_WORDS = {"py": ["python"], "node": ["typescript", "javascript", "node"], "rs": ["rust"], "go": ["go"]}
+FORM_BY_PATTERN = {"tool-hooks": "hook", "slash-commands": "command", "claude-md-conventions": "claude_md", "context-hygiene": "claude_md",
+                   "minimal-agent-harness": "claude_md", "plan-mode": "claude_md", "ralph-loop": "skill", "subagents": "workflow",
+                   "git-worktrees": "workflow", "headless-mode": "workflow"}
+FORM_RULES = [("hook", r"\bhooks?\b|pre-?commit|before (?:every |each )?(?:commit|push|tool)|after (?:every |each )?(?:edit|commit)"),
+              ("command", r"slash command|\bcommands?\b"), ("skill", r"\bskills?\b|chain of steps|checklist|template"),
+              ("claude_md", r"always|never|\brules?\b|convention|claude\.md|prompt|instruction|context|keep|avoid|don'?t|delete|cut"),
+              ("workflow", r"workflow|steps?|process|loop")]
+FORM_HOW = {"claude_md": "add a rule to CLAUDE.md", "hook": "add a settings.json hook", "command": "add a slash command",
+            "skill": "add a skill", "workflow": "adopt it as a workflow change", "config": "make a config tweak"}
 
 
 def _projects(manifest):
@@ -78,112 +102,170 @@ def _projects(manifest):
     return out
 
 
-IDEA_TERMS = re.compile(r"\b(workflows?|prompts?|prompting|conventions?|habits?|process|plugins?|automat\w*|context|memory|rules|claude\.md|agents\.md|hooks?|skills?|agents?|harness|pipeline|setup|template|checklist|review|spec|plan(ning)?|tokens?)\b")
+def _v(verdict, fit, cat, primary, targets, summary, note="", art=None):
+    return {"verdict": verdict, "fit": fit, "category": cat, "primary": primary, "targets": targets, "summary": summary,
+            "note": note, "artifact": art or {"kind": "none", "title": "", "body": ""}}
 
 
-def heuristic(manifest, cands, metas, overlaps, digest=""):
-    prim = next((c for c in cands if c["type"] in ("repo", "skill", "mcp", "tool", "cli")), None) or \
-        next((c for c in cands if c["type"] == "pattern"), None)
-    if not prim:
-        hits = IDEA_TERMS.findall((digest or "").lower())
-        if len(hits) >= 6:
-            top = ", ".join(w for w, _ in __import__("collections").Counter(h[0] for h in hits).most_common(3))
-            return _v("park", 35, "Workflow Pattern", "practice: " + top, [], f"No named tool, but the content discusses a transferable practice ({top}); review the digest for a workflow change.")
-        return _v("skip", 5, "Other", "-", [], "No tool, repo, skill, pattern or transferable practice found.")
-    prim = next((c for c in cands if c["type"] == "repo"), prim)
-    for c in cands:  # prefer the first concrete candidate that does not duplicate an installed skill
-        if c["type"] in ("repo", "skill", "mcp") and isinstance(overlaps, dict) and not overlaps.get(c["name"]):
-            prim = c
-            break
-    m = metas.get(prim["name"].lower()) or {}
-    text = " ".join([prim["name"], prim["evidence"], m.get("description", ""), m.get("readme", ""), " ".join(m.get("topics", []))]).lower()
-    cat = CAT[prim["type"]]
+def _evidence(manifest):
+    n = re.search(r"skills\[(\d+)", manifest)
+    h = re.search(r"hooks: ([^;\n]*)", manifest)
+    return f"manifest lists {n.group(1) if n else '?'} installed skills, hooks: {h.group(1) if h else 'none'}"
+
+
+def guess_form(it):
+    if it["name"] in FORM_BY_PATTERN:
+        return FORM_BY_PATTERN[it["name"]]
+    t = (it["name"] + " " + (it.get("desc") or "")).lower()
+    return next((f for f, rx in FORM_RULES if re.search(rx, t)), "workflow")
+
+
+def _draft(form, it):
+    t, d = it["name"].replace("-", " ").strip().capitalize(), (it.get("desc") or it.get("evidence") or "")[:240]
+    slug = re.sub(r"[^a-z0-9]+", "-", t.lower()).strip("-")[:30]
+    if form == "claude_md":
+        return {"kind": "claude_md", "title": t, "body": f"## {t}\n- {d}\n- Apply by default; mention when deviating."}
+    if form == "hook":
+        return {"kind": "hook", "title": t, "body": json.dumps({"hooks": {"PostToolUse": [{"matcher": "Edit|Write", "hooks": [
+            {"type": "command", "command": f"# TODO enforce: {t}"}]}]}}, indent=2)}
+    if form == "command":
+        return {"kind": "command", "title": t, "body": f"---\ndescription: {t}\n---\n{d}\n\nArguments: $ARGUMENTS"}
+    if form == "skill":
+        return {"kind": "skill", "title": slug, "body": f"# {t}\n\nUse when: {d}\n\n1. (fill in steps from the reel)\n2. Mark each step human / model / script."}
+    return {"kind": "workflow", "title": t, "body": f"1. {d}\n2. Try it on one branch/project.\n3. Keep it only if it measurably helps."}
+
+
+def heuristic_practice(manifest, it, ov):
+    title, desc = it["name"], it.get("desc") or it.get("evidence", "")
+    kws = {w for w in re.findall(r"[a-z]{4,}", (title + " " + SYN_FOR(it)).lower())} - {"with", "your", "that", "this", "from", "have", "claude"}
+    def _hit(o):  # covered only on >=2 shared name tokens, or one distinctive (>=7 chars) token
+        sh = {w for w in re.findall(r"[a-z]{4,}", o.split(":")[0].lower())} & kws
+        return len(sh) >= 2 or any(len(w) >= 7 for w in sh)
+    cover = next((o for o in ov or [] if _hit(o)), None)
+    ev = _evidence(manifest)
+    if cover:
+        n, _, dsc = cover.partition(": ")
+        return _v("skip", 18, "Workflow Pattern", title, [n], f"Already covered by installed skill {n}.",
+                  f"WHY NOT: installed skill '{n}' ({dsc[:60]}) already covers this; {ev}. Adding a rule would duplicate it.")
+    form = guess_form(it)
+    how = FORM_HOW.get(form, "adopt it as a workflow change")
+    if it.get("src") == "gist" or len(desc.split()) < 8:
+        return _v("park", 35, "Workflow Pattern", title, [], f"Practice worth revisiting: {title}.",
+                  f"HOW (if adopted): {how}. Not staged: the reel gives too little detail to draft it. Evidence: {ev}.")
+    return _v("upgrade_harness", 55, "Workflow Pattern", title, ["CLAUDE.md/harness"], f"Integrate as {how}: {title}.",
+              f"HOW: {how} - \"{desc[:150]}\" Draft staged for approval. No installed skill/hook matches it ({ev}).", _draft(form, it))
+
+
+def SYN_FOR(it):
+    from .items import SYN
+    return SYN.get(it["name"], "")
+
+
+def heuristic_named(manifest, it, m, ov):
+    m = m or {}
+    name, cat = it["name"], CATEGORY[it["type"]]
     if m.get("error"):
-        return _v("skip", 5, cat, prim["name"], [], f"{prim['name']} unavailable on GitHub ({m['error'][:60]}).")
+        return _v("skip", 5, cat, name, [], f"{name} unavailable on GitHub ({m['error'][:60]}).", "WHY NOT: cannot be verified.")
     if m.get("archived"):
-        return _v("skip", 10, cat, prim["name"], [], f"{prim['name']} is archived; skip.")
-    hs = len(HARNESS_TERMS.findall(text))
+        return _v("skip", 10, cat, name, [], f"{name} is archived; skip.", "WHY NOT: archived upstream.")
+    text = " ".join([name, it.get("evidence", ""), m.get("description", ""), m.get("readme", ""), " ".join(m.get("topics", []))]).lower()
+    terms = set(HARNESS_TERMS.findall(text))
     best, bscore = None, 0
     for n, stack, purpose in _projects(manifest):
-        words = {w for w in re.findall(r"[a-z]{4,}", (n + " " + purpose).lower())}
-        sc = len(words & set(re.findall(r"[a-z]{4,}", text))) + sum(1 for st in stack.split(",") for w in STACK_WORDS.get(st, []) if w in text)
+        words = set(re.findall(r"[a-z]{4,}", (n + " " + purpose).lower()))
+        sc = len(words & set(re.findall(r"[a-z]{4,}", text))) + sum(1 for s in stack.split(",") for w in STACK_WORDS.get(s, []) if w in text)
         if sc > bscore:
             best, bscore = n, sc
-    ovp = overlaps.get(prim["name"], []) if isinstance(overlaps, dict) else []
-    if ovp and prim["type"] in ("skill", "mcp", "tool", "repo"):
-        o = ovp[0].split(":")[0]
-        base = prim["name"].split("/")[-1].lower()
-        exact = o.lower() == base
-        return _v("park", 20 if exact else 35, cat, prim["name"], [o],
-                  (f"Already installed as skill {o}; nothing to adopt." if exact else f"Overlaps installed skill {o}; compare before adopting {prim['name']}."), prim)
-    if prim["type"] == "repo" and best and bscore >= 2 and hs < 4:
-        return _v("apply_project", min(85, 45 + 8 * bscore), cat, prim["name"], [best], f"Evaluate {prim['name']} in {best} (shared stack/purpose terms: {bscore}).", prim)
-    if prim["type"] == "tool" and not m:
-        return _v("park", 30, cat, prim["name"], [], f"{prim['name']} named in the Reel but not found on GitHub; needs a manual look.", prim)
-    if prim["type"] in ("skill", "mcp", "pattern") or hs >= 3:
-        fit = min(90, 40 + 10 * min(hs, 5))
-        if fit >= 60:
-            return _v("upgrade_harness", fit, cat, prim["name"], ["skills/MCP harness"], f"Adopt {prim['name']} into the harness; review staged draft.", prim)
+    if ov:
+        o = ov[0].split(":")[0]
+        exact = o.lower() == name.split("/")[-1].lower()
+        return _v("skip" if exact else "park", 15 if exact else 35, cat, name, [o],
+                  f"Already installed as skill {o}; nothing to adopt." if exact else f"Overlaps installed skill {o}; compare before adopting {name}.",
+                  f"WHY NOT: {_evidence(manifest)}; '{o}' covers it.")
+    fit = 25 + 12 * min(len(terms), 4) + (5 if (m.get("stars") or 0) >= 1000 else 0)  # calibrated: distinct terms, not mentions
+    if m.get("pushed_at"):
+        age = (__import__("datetime").date.today() - __import__("datetime").date.fromisoformat(m["pushed_at"])).days
+        fit += 5 if age <= 120 else (-15 if age > 730 else 0)
+    fit = max(5, min(80, fit))  # a heuristic never claims >80: only the LLM judge can
+    if it["type"] == "repo" and best and bscore >= 2 and len(terms) < 3:
+        return _v("apply_project", min(75, 40 + 8 * bscore), cat, name, [best], f"Evaluate {name} in {best} (shared stack/purpose terms: {bscore}).")
+    if (it["type"] in ("skill", "mcp") or len(terms) >= 3) and fit >= 60:
+        return _v("upgrade_harness", fit, cat, name, ["skills/MCP harness"], f"Adopt {name} into the harness; review staged draft.")
     if best and bscore >= 2:
-        return _v("apply_project", min(85, 45 + 8 * bscore), cat, prim["name"], [best], f"Evaluate {prim['name']} in {best} (shared stack/purpose terms: {bscore}).", prim)
-    if m.get("stars", 0) >= 500:
-        return _v("park", 40, cat, prim["name"], [], f"{prim['name']} is popular but has no current fit; park in NSB.", prim)
-    return _v("skip", 15, cat, prim["name"], [], f"No fit found for {prim['name']}.", prim)
+        return _v("apply_project", min(75, 40 + 8 * bscore), cat, name, [best], f"Evaluate {name} in {best} (shared stack/purpose terms: {bscore}).")
+    if (m.get("stars") or 0) >= 500 or len(terms) >= 2:
+        return _v("park", min(fit, 45), cat, name, [], f"{name} is of interest but has no current fit; park in NSB.")
+    return _v("skip", 15, cat, name, [], f"No fit found for {name}: no harness or project overlap in its description.", "WHY NOT: no overlap with manifest.")
 
 
-def _v(verdict, fit, cat, primary, targets, summary, prim=None):
-    return {"verdict": verdict, "fit": fit, "category": cat, "primary": primary, "targets": targets,
-            "summary": summary, "artifact": {"kind": "none", "title": "", "body": ""}}
+def heuristic(manifest, r):
+    it = r["item"]
+    return heuristic_practice(manifest, it, r.get("ov")) if it["type"] == "practice" else heuristic_named(manifest, it, r.get("meta"), r.get("ov"))
 
 
+# ---------------------------------------------------------------- LLM backend
 def anthropic(cfg, packet):
-    key = os.environ["ANTHROPIC_API_KEY"]
     body = {"model": cfg["llm"]["model"], "max_tokens": cfg["llm"]["output_cap"], "system": packet["system"],
             "messages": [{"role": "user", "content": packet["user"]}]}
     req = urllib.request.Request("https://api.anthropic.com/v1/messages", json.dumps(body).encode(),
-                                 {"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
-    r = json.load(urllib.request.urlopen(req, timeout=60))
+                                 {"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01", "content-type": "application/json"})
+    r = json.load(urllib.request.urlopen(req, timeout=90))
     txt = "".join(b.get("text", "") for b in r["content"])
-    m = re.search(r"\{.*\}", txt, re.S)
-    return json.loads(m.group(0)), r["usage"]["input_tokens"]
+    return json.loads(re.search(r"\[.*\]", txt, re.S).group(0)), r["usage"]["input_tokens"]
 
 
 def exact_count(cfg, packet):
-    """Exact input tokens via the count_tokens endpoint (needs ANTHROPIC_API_KEY)."""
     body = {"model": cfg["llm"]["model"], "system": packet["system"], "messages": [{"role": "user", "content": packet["user"]}]}
     req = urllib.request.Request("https://api.anthropic.com/v1/messages/count_tokens", json.dumps(body).encode(),
-                                 {"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01",
-                                  "content-type": "application/json"})
+                                 {"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01", "content-type": "application/json"})
     return json.load(urllib.request.urlopen(req, timeout=30))["input_tokens"]
 
 
-def validate(v, cfg):
-    cats = cfg["notion"]["categories"]
-    if not isinstance(v, dict) or v.get("verdict") not in VERDICTS:
+def validate(v, cfg, primary=""):
+    """Normalise one item verdict (accepts compact LLM keys). Raises ValueError on an unusable verdict."""
+    if not isinstance(v, dict):
         raise ValueError("bad verdict")
-    v["fit"] = max(0, min(100, int(v.get("fit", 0))))
-    v.setdefault("category", "Other")
-    if v["category"] not in cats:
-        v["category"] = "Other"
-    v["targets"] = [str(t) for t in v.get("targets", [])][:4]
-    v.setdefault("summary", "")
-    v.setdefault("primary", "")
-    v.setdefault("artifact", {"kind": "none", "title": "", "body": ""})
-    return v
+    v = dict(v)
+    verdict = V1.get(v.get("v"), v.get("v")) if "verdict" not in v else v["verdict"]
+    if verdict not in VERDICTS:
+        raise ValueError("bad verdict")
+    a = v.get("artifact") or v.get("a") or {}
+    kind = a.get("kind") or a.get("k") or "none"
+    out = {"verdict": verdict, "fit": max(0, min(100, int(v.get("fit", v.get("f", 0))))),
+           "category": v.get("category") or v.get("c") or "Other", "primary": v.get("primary") or primary,
+           "targets": [str(t) for t in (v.get("targets") or v.get("t") or [])][:4], "summary": str(v.get("summary") or v.get("s") or "").strip(),
+           "note": str(v.get("note") or v.get("n") or "").strip(),
+           "artifact": {"kind": kind if kind in FORMS else "none", "title": a.get("title") or a.get("t") or "", "body": a.get("body") or a.get("b") or ""}}
+    if out["category"] not in cfg["notion"]["categories"]:
+        out["category"] = "Other"
+    if verdict == "skip" and not (out["summary"] or out["note"]):
+        raise ValueError("skip requires a written reason")
+    return out
 
 
-def judge(cfg, backend, packet, manifest, cands, metas, overlaps):
-    dg = packet.get("digest", "")
-    """Returns (verdict, llm_tokens_billed, backend_used)."""
+def judge(cfg, backend, packet, manifest, rows):
+    """rows = unseen items. Returns ({item_key: verdict}, llm_tokens_billed, backend_used)."""
+    if not rows:
+        return {}, 0, "none"
     if backend == "auto":
         backend = "anthropic" if os.environ.get("ANTHROPIC_API_KEY") else "heuristic"
+    out, billed, used = {}, 0, backend
     if backend == "anthropic":
         try:
-            v, used = anthropic(cfg, packet)
-            return validate(v, cfg), used, "anthropic"
+            arr, billed = anthropic(cfg, packet)
+            by_id = {int(x.get("i", -1)): x for x in arr if isinstance(x, dict)}
+            for r in rows:
+                try:
+                    out[r["item"]["key"]] = validate(by_id[r["id"]], cfg, r["item"]["name"])
+                except Exception:
+                    pass  # missing/invalid row -> heuristic below
         except Exception as e:
-            v = heuristic(manifest, cands, metas, overlaps, dg)
-            v["summary"] += f" [heuristic fallback: {type(e).__name__}]"
-            return validate(v, cfg), 0, "heuristic"
-    v = validate(heuristic(manifest, cands, metas, overlaps, dg), cfg)
-    return v, (packet["total"] if backend == "mock" else 0), backend
+            used = f"heuristic (anthropic failed: {type(e).__name__})"
+    for r in rows:
+        if r["item"]["key"] not in out:
+            out[r["item"]["key"]] = validate(heuristic(manifest, r), cfg, r["item"]["name"])
+            if backend == "anthropic" and used == "anthropic":
+                out[r["item"]["key"]]["summary"] += " [heuristic fallback for this row]"
+    if backend == "mock":
+        billed = packet["total"]
+    return out, billed, used

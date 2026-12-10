@@ -1,0 +1,17 @@
+{
+  "_fixture": true,
+  "full_name": "acme/agent-linter",
+  "description": "Lint CLAUDE.md, AGENTS.md and skills for contradictions and stale instructions.",
+  "stars": 2400,
+  "language": "Python",
+  "topics": [
+    "claude",
+    "skills",
+    "lint",
+    "agents"
+  ],
+  "license": "MIT",
+  "pushed_at": "2026-11-20",
+  "archived": false,
+  "readme": "agent-linter checks instruction files such as CLAUDE.md and SKILL.md for contradictions, duplicated rules and stale paths. It integrates with Claude Code hooks so every edit to a skill is linted. Works with agents, skills and MCP configs."
+}

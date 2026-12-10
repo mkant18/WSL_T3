@@ -1,4 +1,4 @@
-"""wsl-t3 CLI: ingest | refresh-index | doctor | finalize."""
+"""wsl-t3 CLI: ingest | refresh-index | doctor | finalize. One reel -> many items (parent + children)."""
 import argparse
 import datetime
 import json
@@ -7,6 +7,7 @@ import time
 
 from . import acquire as acq
 from . import config, cookies, doctor, enrich, extract, judge, manifest, notion, stage, tokens
+from . import items as items_mod
 from .store import Store
 
 
@@ -14,23 +15,87 @@ def _log(**kw):
     print("wsl-t3: " + " ".join(f"{k}={v}" for k, v in kw.items()), file=sys.stderr)
 
 
-def _cached_result(sc, cfg, st, t0, rv, note="cached"):
-    r = st.verdict("reel:" + sc)
-    return {"reel": sc, "cached": True, "note": note, "llm_tokens": 0, "verdict": r["verdict"], "staged": r["staged"],
-            "notion_ref": r["notion_ref"], "elapsed_ms": round((time.time() - t0) * 1000)}
+def _best(children):
+    judged = [c for c in children if c.get("verdict")]
+    return max(judged, key=lambda c: c["verdict"]["fit"]) if judged else None
+
+
+def _writable(cfg, c):
+    v = c.get("verdict")
+    return bool(v) and (v["verdict"] != "skip" or cfg["notion"]["write_skips"] or c["type"] == "practice")  # practices always get a note
+
+
+def _sync(cfg, st, reel, items, dry_run, no_notion, seen_links=True):
+    """Parent note first, then one note per item (children link back). Idempotent: items/reels with a ref are never rewritten."""
+    sc = reel["shortcode"]
+    children = [dict(it, notion_ref=(st.item(it["key"]) or {}).get("notion_ref")) for it in items]
+    pv = st.verdict("reel:" + sc)
+    parent_ref = pv["notion_ref"] if pv else None
+    out = {"parent": None, "items": {}, "appended": []}
+    if no_notion:
+        return out, parent_ref
+    pp = notion.parent_payload(cfg, reel, children)
+    notion.validate_payload(cfg, pp)
+    if not parent_ref:
+        out["parent"] = notion.write(cfg, pp, dry_run)
+        parent_ref = out["parent"].get("ref") or None
+    else:
+        out["parent"] = {"mode": "exists", "payload": pp, "ref": parent_ref}
+    for c in children:
+        if not _writable(cfg, c):
+            continue
+        v = c["verdict"]
+        meta = c.get("meta")
+        if c.get("notion_ref"):
+            if c.get("seen") and seen_links:
+                out["appended"].append(notion.append_seen(cfg, c["notion_ref"], f"Seen again in {reel['url']} (parent: {notion.ref_url(parent_ref)})", dry_run))
+            continue
+        p = notion.item_payload(cfg, reel, c, v, meta, parent_ref, [r for r in st.seen_in(c["key"], sc)])
+        w = notion.write(cfg, p, dry_run)
+        out["items"][c["key"]] = w
+        if w.get("ref"):
+            st.set_item(c["key"], notion_ref=w["ref"])
+    return out, parent_ref
+
+
+def _result(cfg, st, reel, items, nres, billed, t0, **kw):
+    best = _best(items)
+    return {"reel": reel["shortcode"], "llm_tokens": billed, "verdict": best["verdict"] if best else None, "best": best["name"] if best else None,
+            "items": [{"key": i["key"], "type": i["type"], "name": i["name"], "status": i["status"], "seen": bool(i.get("seen")),
+                       "verdict": (i.get("verdict") or {}).get("verdict"), "fit": (i.get("verdict") or {}).get("fit"),
+                       "summary": (i.get("verdict") or {}).get("summary"), "note": (i.get("verdict") or {}).get("note"), "staged": i.get("staged"),
+                       "notion": (nres["items"].get(i["key"]) or {}).get("mode") if nres else None} for i in items],
+            "candidates": [i["name"] for i in items], "notion": nres["parent"] if nres else None, "notion_items": nres["items"] if nres else {},
+            "appended": nres["appended"] if nres else [], "payload": (nres["parent"] or {}).get("payload") if nres else None,
+            "staged": [i["staged"] for i in items if i.get("staged")], "elapsed_ms": round((time.time() - t0) * 1000), **kw}
+
+
+def _load_items(st, sc):
+    its = []
+    for r in st.reel_items(sc):
+        its.append(dict(r, evidence=r["data"].get("evidence", ""), desc=r["data"].get("desc"), verdict=r["verdict"]))
+    return its
+
+
+def _cached(cfg, st, reel, sc, t0, dry_run, no_notion):
+    items = _load_items(st, sc)
+    nres, parent_ref = _sync(cfg, st, reel, items, dry_run, no_notion, seen_links=False)  # writes only what is still missing (0 tokens)
+    pv = st.verdict("reel:" + sc)
+    if not dry_run and parent_ref and parent_ref != pv["notion_ref"]:
+        st.put_verdict("reel:" + sc, pv["verdict"], 0, parent_ref, pv["staged"])
+    return _result(cfg, st, reel, items, nres, 0, t0, cached=True, note="cached")
 
 
 def run_ingest(url, cfg, dry_run=False, force=False, backend=None, prepare=False, no_notion=False):
     t0 = time.time()
     st = Store(cfg)
     sc = acq.shortcode(url)
-    if not force and st.verdict("reel:" + sc):
-        return _cached_result(sc, cfg, st, t0, None)
     reel = st.reel(sc) if not force else None
+    if not force and reel and st.verdict("reel:" + sc) and st.reel_items(sc):  # processed under the v2 (multi-item) schema
+        return _cached(cfg, st, reel, sc, t0, dry_run, no_notion)
     if not reel:
         reel = acq.acquire(url, cfg)
-        text = reel["caption"] + "\n" + reel["transcript"]
-        reel["candidates"] = extract.extract(text)
+        reel["candidates"] = extract.extract(reel["caption"] + "\n" + reel["transcript"])
         st.put_reel(sc, reel["url"], reel)
     cands = reel["candidates"]
     fixture = reel.get("source") == "fixture"
@@ -43,65 +108,95 @@ def run_ingest(url, cfg, dry_run=False, force=False, backend=None, prepare=False
         reel["candidates"] = cands = list({c["name"].lower(): c for c in cands}.values())
         reel["resolved"] = True
         st.put_reel(sc, reel["url"], reel)
-    # repo-level idempotency: every concrete candidate already judged -> reuse, 0 tokens
-    concrete = [c for c in cands if c["type"] in ("repo", "skill", "mcp", "cli", "tool")]
-    known = [st.verdict("cand:" + c["name"].lower()) for c in concrete]
-    if not force and concrete and all(known):
-        best = max(known, key=lambda k: k["verdict"]["fit"])
-        v = best["verdict"]
-        payload = notion.build_payload(cfg, reel, v, cands, {})
-        st.put_verdict("reel:" + sc, v, 0, best["notion_ref"], best["staged"])
-        return {"reel": sc, "cached": True, "note": "all candidates already evaluated", "llm_tokens": 0, "verdict": v,
-                "staged": best["staged"], "notion_ref": best["notion_ref"], "payload": payload,
-                "elapsed_ms": round((time.time() - t0) * 1000)}
-    man, rebuilt = manifest.ensure(cfg)
-    metas = {c["name"].lower(): enrich.repo_meta(c["name"], st, fixture) for c in cands if c["type"] == "repo"}
-    ov_by = {c["name"]: manifest.overlaps(cfg, c["name"].replace("-", " ").replace("/", " "))
-             for c in cands if c["type"] in ("skill", "mcp", "cli", "pattern", "tool", "repo")}
-    ov = list(dict.fromkeys(o for v in ov_by.values() for o in v))[:3]
-    digest = extract.digest(reel["caption"], reel["transcript"], cands, cfg["llm"]["budget"]["digest"], tokens.count)
-    packet = judge.assemble(cfg, man, digest, cands, metas, ov)
+    legacy = st.verdict("reel:" + sc)  # pre-v2 single-verdict record: keep its Notion note as the parent
+    items = items_mod.build(reel)
+    pending = []
+    for it in items:
+        row = st.item(it["key"])
+        it["seen"] = bool(row) and row["first_reel"] != sc
+        if not row:
+            st.put_item(it, sc)
+        it["known"] = bool(row and row["verdict"]) and not force
+        if it["status"] == "new" and not it["known"]:
+            pending.append(it)
+    fixture_meta = lambda it: enrich.repo_meta(it["name"], st, fixture) if it["type"] == "repo" and it["status"] == "new" else None
+    for it in items:
+        it["meta"] = fixture_meta(it)
+    man, rebuilt = manifest.ensure(cfg) if pending else ("", False)
+    rows = []
+    for n, it in enumerate(pending, 1):
+        from .items import SYN
+        text = (it["name"] + " " + SYN.get(it["name"], "")) if it["type"] == "practice" else it["name"].replace("-", " ").replace("/", " ")
+        rows.append({"id": n, "item": it, "meta": it["meta"], "ov": manifest.overlaps(cfg, text)})
+    named = [{"type": i["type"], "name": i["name"]} for i in items if i["type"] != "practice"]
+    digest = extract.digest(reel["caption"], reel["transcript"], named, cfg["llm"]["budget"]["digest"], tokens.count) if pending else ""
+    packet = judge.assemble(cfg, man, digest, rows) if pending else {"system": "", "user": "", "tokens": {}, "total": 0, "method": tokens.method()}
     if prepare:
-        return {"reel": sc, "prepare": True, "tokens": packet["tokens"], "total": packet["total"],
-                "system": packet["system"], "user": packet["user"]}
+        return {"reel": sc, "prepare": True, "tokens": packet["tokens"], "total": packet["total"], "system": packet["system"], "user": packet["user"],
+                "ids": {r["id"]: r["item"]["key"] for r in rows}}
     be = backend or cfg["llm"]["backend"]
-    v, billed, used = judge.judge(cfg, be, packet, man, cands, metas, ov_by)
-    return _finish(cfg, st, reel, cands, metas, v, billed, used, packet, dry_run, no_notion, t0, rv_rebuilt=rebuilt)
+    verdicts, billed, used = judge.judge(cfg, be, packet, man, rows)
+    return _finish(cfg, st, reel, items, verdicts, billed, used, packet, dry_run, no_notion, t0, legacy, rebuilt,
+                   cached=not pending, note="all items already evaluated (0 tokens)" if not pending else "")
 
 
-def _finish(cfg, st, reel, cands, metas, v, billed, used, packet, dry_run, no_notion, t0, rv_rebuilt=False):
-    sc = reel["shortcode"]
-    payload = notion.build_payload(cfg, reel, v, cands, metas)
-    notion.validate_payload(cfg, payload)
-    staged = stage.stage(cfg, reel, v, cands, metas, payload, datetime.date.today().isoformat())
-    nres = None
-    if not no_notion and (v["verdict"] != "skip" or cfg["notion"]["write_skips"]):
-        nres = notion.write(cfg, payload, dry_run=dry_run)
-    ref = (nres or {}).get("ref")  # dry-run still caches locally; Notion is untouched
-    st.put_verdict("reel:" + sc, v, billed, ref, staged)
-    for c in cands:
-        if c["type"] in ("repo", "skill", "mcp", "cli"):
-            st.put_verdict("cand:" + c["name"].lower(), v, billed, ref, staged)
-    return {"reel": sc, "cached": False, "backend": used, "llm_tokens": billed, "prompt_tokens": packet["total"],
-            "token_breakdown": packet["tokens"], "tokenizer": packet["method"], "candidates": [c["name"] for c in cands],
-            "verdict": v, "payload": payload, "notion": nres, "staged": staged, "manifest_rebuilt": rv_rebuilt,
-            "elapsed_ms": round((time.time() - t0) * 1000)}
+def _finish(cfg, st, reel, items, verdicts, billed, used, packet, dry_run, no_notion, t0, legacy=None, rebuilt=False, cached=False, note=""):
+    sc, today = reel["shortcode"], datetime.date.today().isoformat()
+    for it in items:
+        v = verdicts.get(it["key"])
+        if v:
+            it["verdict"], it["status"] = v, "judged"
+            st.set_item(it["key"], status="judged", verdict=v, llm_tokens=0)
+        elif it["known"]:
+            it["verdict"], it["status"] = st.item(it["key"])["verdict"], "judged"
+        else:
+            st.set_item(it["key"], status=it["status"])
+        it["staged"] = (st.item(it["key"]) or {}).get("staged")
+        if v and not it["staged"]:
+            p = notion.item_payload(cfg, reel, it, v, it.get("meta"), None, ())
+            notion.validate_payload(cfg, p)
+            it["staged"] = stage.stage(cfg, reel, it, v, it.get("meta"), p, today)
+            if it["staged"]:
+                st.set_item(it["key"], staged=it["staged"])
+    # parent record BEFORE linking so a crash mid-way re-processes the reel (idempotent)
+    best = _best(items) or {"verdict": judge.validate({"verdict": "park", "fit": 0, "summary": "no judged items"}, cfg), "staged": None}
+    st.put_verdict("reel:" + sc, best["verdict"], billed, (legacy or {}).get("notion_ref"), best.get("staged"))
+    for it in items:
+        st.link(sc, it["key"], it["pos"], it["seen"])
+    nres, parent_ref = _sync(cfg, st, reel, items, dry_run, no_notion)
+    if parent_ref:
+        st.put_verdict("reel:" + sc, best["verdict"], billed, parent_ref, best.get("staged"))
+    return _result(cfg, st, reel, items, nres, billed, t0, cached=cached, note=note, backend=used, prompt_tokens=packet["total"],
+                   token_breakdown=packet["tokens"], tokenizer=packet["method"], manifest_rebuilt=rebuilt)
 
 
 def cmd_finalize(args, cfg):
-    """Record a verdict produced by the calling model (T3 thread) from the --prepare packet. No extra LLM call."""
+    """Record verdicts produced by the calling model (T3 thread) from the --prepare packet. No extra LLM call."""
     t0 = time.time()
     st = Store(cfg)
     sc = args.shortcode
     reel = st.reel(sc)
     if not reel:
         raise SystemExit("unknown reel; run ingest --prepare first")
-    raw = sys.stdin.read() if args.verdict == "-" else args.verdict
-    v = judge.validate(json.loads(raw), cfg)
-    cands = reel["candidates"]
-    metas = {c["name"].lower(): enrich.repo_meta(c["name"], st, reel.get("source") == "fixture") for c in cands if c["type"] == "repo"}
-    return _finish(cfg, st, reel, cands, metas, v, args.billed, "external", {"total": args.billed, "tokens": {}, "method": "caller"},
-                   args.dry_run, args.no_notion, t0)
+    raw = json.loads(sys.stdin.read() if args.verdict == "-" else args.verdict)
+    items = items_mod.build(reel)
+    ids = {int(k): v for k, v in (json.loads(args.ids) if args.ids else {}).items()}
+    pending = [i for i in items if i["status"] == "new" and not (st.item(i["key"]) or {}).get("verdict")]
+    ids = ids or {n: i["key"] for n, i in enumerate(pending, 1)}
+    verdicts = {}
+    for x in raw:
+        key = ids.get(int(x.get("i", -1)))
+        if key:
+            verdicts[key] = judge.validate(x, cfg)
+    for it in items:
+        row = st.item(it["key"])
+        it["seen"] = bool(row) and row["first_reel"] != sc
+        it["known"] = bool(row and row["verdict"])
+        if not row:
+            st.put_item(it, sc)
+        it["meta"] = enrich.repo_meta(it["name"], st, reel.get("source") == "fixture") if it["type"] == "repo" and it["status"] == "new" else None
+    return _finish(cfg, st, reel, items, verdicts, args.billed, "external", {"total": args.billed, "tokens": {}, "method": "caller"},
+                   args.dry_run, args.no_notion, t0, st.verdict("reel:" + sc))
 
 
 def main(argv=None):
@@ -118,6 +213,7 @@ def main(argv=None):
     f = sub.add_parser("finalize", help="record a verdict JSON for a prepared reel")
     f.add_argument("shortcode")
     f.add_argument("verdict", help="JSON or - for stdin")
+    f.add_argument("--ids", help="JSON {row id: item key} from the --prepare packet (default: pending items in order)")
     f.add_argument("--billed", type=int, default=0, help="input tokens the caller spent")
     f.add_argument("--dry-run", action="store_true")
     f.add_argument("--no-notion", action="store_true")
@@ -153,12 +249,13 @@ def main(argv=None):
     if getattr(args, "json", False) or args.cmd == "finalize" or res.get("prepare"):
         print(json.dumps(res, indent=2, default=str))
     else:
-        v = res["verdict"]
-        print(f"{judge.LABELS[v['verdict']]}  fit={v['fit']}  {v['primary']}\n{v['summary']}")
+        print(f"reel {res['reel']}: {len(res['items'])} items" + ("  (cached)" if res.get("cached") else ""))
+        for i in res["items"]:
+            print(f"  [{i['type']:<8}] {i['name'][:42]:<42} {judge.LABELS.get(i['verdict'], i['status']):<16} fit={i['fit']}" + ("  seen-again" if i["seen"] else ""))
         if res.get("staged"):
-            print("staged:", res["staged"])
+            print("staged:", *res["staged"], sep="\n  ")
         if res.get("notion"):
-            print("notion:", res["notion"]["mode"])
+            print("notion parent:", res["notion"]["mode"])
     _log(reel=res["reel"], cached=str(res.get("cached")).lower(), llm_tokens=res.get("llm_tokens", 0),
          elapsed_ms=res.get("elapsed_ms", 0))
     return 0

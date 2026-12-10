@@ -33,8 +33,8 @@ llm:
   backend: auto                         # auto = anthropic if ANTHROPIC_API_KEY else heuristic
   model: claude-haiku-5-5
   max_input_tokens: 3000
-  output_cap: 400
-  budget: {system: 450, manifest: 800, digest: 900, repos: 600}
+  output_cap: 2000                      # output is not part of the 3,000 input budget; ~10 items x 150 tokens
+  budget: {system: 450, manifest: 800, digest: 600, items: 1100}   # sums <3000 incl. framing; assemble() shrinks to fit
 
 notion:
   via: nsb                              # existing nsb CLI; token from Doppler
@@ -43,6 +43,7 @@ notion:
   write_skips: false
   kind: tool                            # nsb note kind (patterns use pattern_kind)
   pattern_kind: idea
+  parent_status: Parked                 # the reel parent note is a record, not a verdict
   tag: wsl-t3                           # plus one tag per verdict
   status_map: {upgrade_harness: Draft, apply_project: Draft, park: Parked, skip: Declined}   # nsb NOTES_STATUS values
   confidence: {high: 70, medium: 40}    # fit >= high -> high, >= medium -> medium, else low
