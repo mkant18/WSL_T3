@@ -101,6 +101,60 @@ def test_repo_move_replaces_stale_managed_hook(tmp_path):
     assert got == [f"{tmp_path / 'moved'}/x.sh"] and old not in got
 
 
+def test_merge_hooks_migrates_legacy_telemetry_sync(tmp_path):
+    cfg = hcfg(tmp_path)
+    (tmp_path / "state").mkdir()
+    root = cfg["root"]
+    new = '[ -x "{root}/.venv/bin/python" ] && "{root}/.venv/bin/python" -I -m wsl_t3.cli log sync --quiet || true'
+    old = '[ -x "{root}/.venv/bin/python" ] && "{root}/.venv/bin/python" -m wsl_t3.cli log sync --quiet || true'
+    snip(root, "harness/hooks/telemetry-sync.json", cmd=new, event="SessionEnd")
+    s = tmp_path / "claude/settings.json"
+    s.write_text(json.dumps({"hooks": {"SessionEnd": [
+        {"matcher": "*", "hooks": [{"type": "command", "command": old.format(root=root), "timeout": 5}]},
+        {"matcher": "gh-axi", "hooks": [{"type": "command", "command": "echo gh-axi"}]},
+    ]}}))
+    harness.install(cfg)  # legacy install: empty manifest, old-form entry pre-existing
+    assert cmds(json.loads(s.read_text()), "SessionEnd") == ["echo gh-axi", new.format(root=root)]
+    harness.install(cfg)  # idempotent: still exactly one telemetry entry, now managed
+    assert cmds(json.loads(s.read_text()), "SessionEnd") == ["echo gh-axi", new.format(root=root)]
+    assert all(st == "ok" for n, st, _ in harness.status(cfg) if "hook_merge" in n)
+
+
+def test_merge_hooks_legacy_telemetry_variants_removed_user_hooks_kept(tmp_path):
+    root = tmp_path
+    old_forms = [
+        f'[ -x "{root}/.venv/bin/python" ] && "{root}/.venv/bin/python" -m wsl_t3.cli log sync --quiet || true',
+        f'[ -x "{root}/.venv/bin/python" ] && "{root}/.venv/bin/python" -m wsl_t3.cli log sync || true',
+        "python3 -m wsl_t3.cli log sync --quiet || true",
+        "python3 -m wsl_t3.cli log sync",
+    ]
+    user_cmds = ["echo keep-me", "python3 -m wsl_t3.cli log sync --verbose || true", "gh axi hook"]
+    settings = {"hooks": {"SessionEnd": [{"hooks": [{"type": "command", "command": c} for c in old_forms + user_cmds]}]}}
+    new = f'[ -x "{root}/.venv/bin/python" ] && "{root}/.venv/bin/python" -I -m wsl_t3.cli log sync --quiet || true'
+    snip_path = snip(tmp_path, "telemetry-sync.json", cmd=new.replace(str(root), "{root}"), event="SessionEnd")
+    managed = {}
+    out = harness.merge_hooks(settings, [snip_path], root, managed=managed)
+    assert cmds(out, "SessionEnd") == user_cmds + [new]  # legacy gone, user hooks untouched, new -I form added
+    assert managed == {"telemetry-sync.json": [["SessionEnd", new]]}
+
+
+def test_merge_hooks_does_not_adopt_unmanaged_same_command(tmp_path):
+    cfg = hcfg(tmp_path)
+    (tmp_path / "state").mkdir()
+    s = tmp_path / "claude/settings.json"
+    a = snip(cfg["root"], "harness/hooks/a.json")
+    snip(cfg["root"], "harness/hooks/b.json", cmd="{root}/b.sh")
+    s.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": f"{cfg['root']}/x.sh"}]}]}}))
+    harness.install(cfg)  # user added the exact command before any manifest existed
+    assert cmds(json.loads(s.read_text())) == [f"{cfg['root']}/x.sh", f"{cfg['root']}/b.sh"]  # not duplicated, not adopted
+    managed = json.loads((cfg["paths"]["state_dir"] / "managed_hooks.json").read_text())
+    assert managed == {"b.json": [["Stop", f"{cfg['root']}/b.sh"]]}
+    for f in (cfg["root"] / "harness/hooks").glob("*.json"):
+        f.unlink()
+    harness.install(cfg)  # snippets removed: managed b.sh is cleaned, the user's unmanaged x.sh copy survives
+    assert cmds(json.loads(s.read_text())) == [f"{cfg['root']}/x.sh"]
+
+
 def test_merge_hooks_skips_malformed_snippet_groups(tmp_path):
     bad = tmp_path / "bad.json"
     bad.write_text(json.dumps({"hooks": {"Stop": "nope", "Pre": ["str", {"hooks": [{"command": "ok"}]}]}}))
@@ -272,4 +326,22 @@ def test_rollback_records_only_after_publish_and_by_sha(repo_cfg, monkeypatch):
     git("branch", "-D", f"rollback/{sha[:7]}")
     monkeypatch.setattr(apply, "_publish", lambda *a: 0)
     assert apply.rollback(cfg, sha) == 0
+    assert st.patch_eval("my-skill")["verdict"] == "ROLLED_BACK" and st.cluster(cid)["status"] == "candidate"
+
+
+def test_rollback_local_only_does_not_record_rollback(repo_cfg, monkeypatch):
+    cfg, git, tmp = repo_cfg
+    st, cid = seed_cluster(cfg)
+    stage(tmp, meta={"cluster_id": cid, "fingerprint": "fp1", "lever": "skill"})
+    assert apply.apply(cfg, "my-skill", local_only=True) == 0
+    git("merge", "--no-ff", "-qm", "merge it", "upgrade/my-skill")
+    (cfg["paths"]["state_dir"] / "apply" / "my-skill.json").unlink()  # rollback by bare SHA, no record
+    sha = git("rev-parse", "HEAD").stdout.strip()
+    monkeypatch.setattr(apply, "_publish", lambda *a: 0)
+    assert apply.rollback(cfg, sha, local_only=True) == 0
+    assert st.patch_eval("my-skill")["verdict"] == "PENDING_MERGE"  # local-only revert never reached main: patch still live
+    assert st.cluster(cid)["status"] == "staged"
+    git("worktree", "remove", "--force", str(cfg["paths"]["state_dir"] / "worktrees" / f"rollback-{sha[:7]}"))
+    git("branch", "-D", f"rollback/{sha[:7]}")
+    assert apply.rollback(cfg, sha) == 0  # a real rollback still records
     assert st.patch_eval("my-skill")["verdict"] == "ROLLED_BACK" and st.cluster(cid)["status"] == "candidate"

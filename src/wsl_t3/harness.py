@@ -3,6 +3,7 @@ import copy
 import datetime
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -84,10 +85,41 @@ def _snippet_groups(path, warn):
     return out
 
 
+def _legacy_telemetry_sync_re(root):
+    """Regex for known historical wsl-t3 telemetry-sync hook commands (pre-manifest installs, before the -I hardening).
+    Only these exact shapes are treated as legacy wsl-t3 entries; anything else is a user hook and is never removed."""
+    py = re.escape(f"{root}/.venv/bin/python")
+    return re.compile(rf'^(?:\[ -x "{py}" \] && )?(?:python3|"{py}") -m wsl_t3\.cli log sync(?: --quiet)?(?: \|\| true)?$')
+
+
+def _drop_legacy_telemetry(hooks, event, root, warn):
+    """Remove known old-form wsl-t3 telemetry-sync entries from one event so the current snippet does not duplicate them.
+    Used only when the manifest has no entry for the snippet (legacy install); other hooks are never touched."""
+    groups = hooks.get(event)
+    if not isinstance(groups, list):
+        return
+    pat = _legacy_telemetry_sync_re(root)
+    kept = []
+    for g in groups:
+        if isinstance(g, dict) and isinstance(g.get("hooks"), list):
+            hs = [h for h in g["hooks"] if not (isinstance(h, dict) and isinstance(h.get("command"), str) and pat.match(h["command"]))]
+            if len(hs) != len(g["hooks"]):
+                warn(f"migrating legacy wsl-t3 telemetry hook in {event} to the current snippet")
+                if not hs:
+                    continue
+                g = {**g, "hooks": hs}
+        kept.append(g)
+    if kept:
+        hooks[event] = kept
+    else:
+        del hooks[event]
+
+
 def merge_hooks(existing_cfg, snippet_paths, root, managed=None, warn=None):
     """Idempotently merge hook snippet JSON files into an existing Claude settings dict.
     managed (optional dict, updated in place): {snippet file name: [[event, command], ...]} of hooks wsl-t3 itself added.
     Managed hooks no longer wanted (snippet deleted/rolled back, or {root} moved) are removed; other hooks are never touched.
+    On installs with no manifest entry for a snippet, known legacy wsl-t3 telemetry-sync commands are migrated away first.
     Raises ValueError when existing_cfg is not a settings object."""
     warn = warn or _warn
     if existing_cfg and not isinstance(existing_cfg, dict):
@@ -136,12 +168,15 @@ def merge_hooks(existing_cfg, snippet_paths, root, managed=None, warn=None):
         if not isinstance(groups, list):
             warn(f"settings hooks.{event} is not a list; skipped")
             continue
+        if name not in prev:  # legacy install (no manifest entry): migrate known old-form telemetry hooks before adding the new one
+            _drop_legacy_telemetry(hooks, event, root, warn)
+            groups = hooks.setdefault(event, [])
         have = {c for g in groups for c in _hook_cmds(g)}
         cmds = [c for c in _hook_cmds(g_copy)]
         mine = new.setdefault(name, set())
         if cmds and all(c in have for c in cmds):
-            # already present: only adopt as managed if we installed it before (or no manifest entry yet = legacy install)
-            mine |= {(event, c) for c in cmds if isinstance(c, str) and (name not in prev or (event, c) in prev[name])}
+            # already present: adopt only what we installed before; a user hook may share the command string
+            mine |= {(event, c) for c in cmds if isinstance(c, str) and (event, c) in prev.get(name, ())}
             continue
         groups.append(g_copy)
         mine |= {(event, c) for c in cmds if isinstance(c, str)}
