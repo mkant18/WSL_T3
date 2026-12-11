@@ -119,6 +119,30 @@ def test_redaction_gaps_and_false_positive():
     assert "sk-" not in r("key sk-" + "a" * 24)
 
 
+def test_redaction_false_positives():
+    """Flags whose name merely CONTAINS a secret word, and prose after a bare key header, must survive."""
+    r = telemetry.redact_secrets
+    # (a) --max-tokens 3000 is a plain numeric flag value, not a secret
+    assert "--max-tokens 3000" in r("run wsl-t3 ingest URL --max-tokens 3000")
+    assert "--max-tokens=3000" in r("run wsl-t3 ingest URL --max-tokens=3000")
+    assert "--token-count 5" in r("tool --token-count 5")
+    # genuine secret flags still redact
+    assert "sk-abc123" not in r("tool --api-key sk-abc123def456")
+    assert "hunter2" not in r("curl --token hunter2 x")
+    # (b) prose after a BEGIN header is not swallowed by the key-body pattern
+    out = r("-----BEGIN RSA PRIVATE KEY-----\nAnd here is my plain explanation of the bug")
+    assert "And here is my plain explanation of the bug" in out
+    assert "[REDACTED_KEY]" in out  # the bare header itself is still redacted
+    # a genuine truncated key paste (base64 body lines) still redacts entirely
+    body = "MIIEvQIBADANBg+" + "A" * 40 + "\n" + "B" * 64
+    out2 = r("x -----BEGIN RSA PRIVATE KEY-----\n" + body)
+    assert "MIIEvQIBADANBg" not in out2 and "B" * 64 not in out2
+    # full key blocks with END still redact
+    assert "SECRETKEYMATERIAL" not in r(
+        "-----BEGIN RSA PRIVATE KEY-----\n" + "C" * 64 + "\nSECRETKEYMATERIAL\n-----END RSA PRIVATE KEY-----"
+    )
+
+
 def test_outcome_redacted_before_truncation(env):
     cfg, d, st = env
     now = _now()

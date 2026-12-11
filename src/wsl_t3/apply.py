@@ -37,7 +37,12 @@ def _changes(d, slug):
         out.append((f"harness/instructions/{slug}.md", t))
     if (d / "hook.settings.snippet.json").exists():
         t = (d / "hook.settings.snippet.json").read_text()
-        json.loads(t)
+        from . import audit  # local import: the same validator audit-finalize uses, so an unsafe hook
+        # proposal is rejected here before it ever reaches ~/.claude/settings.json via a worktree
+        try:
+            audit._check_hook_artifact(json.loads(t))
+        except ValueError as e:
+            raise SystemExit(f"hook snippet rejected as unsafe: {e}")
         out.append((f"harness/hooks/{slug}.json", t))
     if not out:
         raise SystemExit(f"{d.name}: no auto-applicable artifact (need SKILL.draft.md, CLAUDE.md.snippet or hook.settings.snippet.json); apply it manually")
