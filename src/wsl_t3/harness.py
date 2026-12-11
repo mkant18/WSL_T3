@@ -217,6 +217,30 @@ def _want(cfg):
     return ops
 
 
+def _snippet_hooks_installed(cfg, dst, tgt):
+    """Loose status check: do the settings already carry every snippet hook? A known legacy wsl-t3
+    telemetry-sync form counts as installed (the next install migrates it and adopts the hooks into
+    the manifest). Used so a fresh/legacy state (hooks installed, no managed_hooks.json) does not
+    spuriously warn; install() still uses the strict _ok and performs the migration."""
+    try:
+        existing = json.loads(dst.read_text()) if dst.is_file() else None
+    except (OSError, ValueError):
+        return False
+    hooks = existing.get("hooks") if isinstance(existing, dict) else None
+    have = {c for groups in hooks.values() if isinstance(groups, list)
+            for g in groups for c in _hook_cmds(g)} if isinstance(hooks, dict) else set()
+    legacy_pat = _legacy_telemetry_sync_re(cfg["root"])
+    legacy_ok = any(isinstance(c, str) and legacy_pat.match(c) for c in have)
+    for path in tgt:
+        for groups in (_snippet_groups(path, lambda m: None) or {}).values():
+            for g in groups:
+                for c in _hook_cmds(g):
+                    c = str(c).replace("{root}", str(cfg["root"]))
+                    if c not in have and not (legacy_ok and "log sync" in c):
+                        return False
+    return True
+
+
 def _ok(cfg, kind, dst, tgt):
     if kind in ("canon", "link"):
         return dst.is_symlink() and dst.resolve() == tgt.resolve()
@@ -238,8 +262,14 @@ def _ok(cfg, kind, dst, tgt):
 
 
 def status(cfg):
-    return [(f"harness {k} {d.name}", "ok" if _ok(cfg, k, d, t) else "warn", str(d) if k != "hooks" else "core.hooksPath=.githooks")
-            for k, d, t in _want(cfg)]
+    rows = []
+    for k, d, t in _want(cfg):
+        ok = _ok(cfg, k, d, t)
+        if not ok and k == "hook_merge" and not _load_managed(cfg) and _snippet_hooks_installed(cfg, d, t):
+            ok = True  # hooks already present, manifest absent: adoption happens on the next install
+        rows.append((f"harness {k} {d.name}", "ok" if ok else "warn",
+                     str(d) if k != "hooks" else "core.hooksPath=.githooks"))
+    return rows
 
 
 def install(cfg, dry_run=False):

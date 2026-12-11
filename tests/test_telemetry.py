@@ -109,6 +109,36 @@ def test_incremental_sync_zero_cost_and_fast(tcfg):
     assert second["files_skipped"] == 7
 
 
+def test_noop_sync_with_project_exclude_opens_no_session_files(tcfg, monkeypatch):
+    """Fast-skip invariant: with manifest.project_exclude configured, a no-op sync must not open any
+    unchanged session file (bytes_read stays 0 either way, so count opens directly)."""
+    import builtins
+
+    telemetry.sync(tcfg)
+    tcfg.setdefault("manifest", {})["project_exclude"] = ["no-such-project"]
+    opens = []
+    real_open = builtins.open
+
+    def counting_open(file, *a, **k):
+        opens.append(str(file))
+        return real_open(file, *a, **k)
+
+    monkeypatch.setattr(builtins, "open", counting_open)
+    res = telemetry.sync(tcfg)
+    assert res["files_read"] == 0 and res["files_skipped"] == 7
+    assert not [f for f in opens if f.endswith(".jsonl")], f"unchanged session files opened: {opens}"
+
+    # exclusion still works when the project matches: files are skipped without ever being opened
+    st = Store(tcfg)
+    projects = sorted({c["project"] for c in st.cursors() if c.get("project")})
+    assert projects, "cursors must record a project for the cursor-based exclusion check"
+    tcfg["manifest"]["project_exclude"] = projects
+    opens.clear()
+    res = telemetry.sync(tcfg)
+    assert res["files_seen"] == 0 and res["files_skipped"] == 0
+    assert not [f for f in opens if f.endswith(".jsonl")], f"excluded session files opened: {opens}"
+
+
 def test_signal_precision_recall_and_distractors(tcfg):
     telemetry.sync(tcfg)
     st = Store(tcfg)

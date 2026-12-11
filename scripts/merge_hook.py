@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Idempotently merge a hook snippet ({"hooks": {Event: [group,...]}}) into ~/.claude/settings.json. Backs up first; never removes anything.
-Reuses wsl_t3.harness.merge_hooks (same dedupe, malformed-snippet skipping, atomic write-through-symlink).
+Reuses wsl_t3.harness.merge_hooks (same dedupe, atomic write-through-symlink).
+Fail-closed: an unreadable/unparseable snippet, or one whose groups are all skipped, exits non-zero with a
+stderr message — it must never look like 'already present' (callers treat exit status as the check).
 usage: merge_hook.py <snippet.json> [--settings PATH] [--root PATH] [--dry-run]. Prints 'added N' / 'already present'."""
 import argparse
 import json
@@ -28,6 +30,27 @@ real = Path(os.path.realpath(sp))
 def count(c):
     return sum(len(g) for g in c.get("hooks", {}).values() if isinstance(g, list))
 
+
+def fail(msg):
+    print(f"merge_hook: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+# Pre-validate the snippet: merge_hooks skips unusable files/groups with a warning, which would make a
+# broken snippet indistinguishable from the idempotent 'already present' case.
+try:
+    snip_data = json.loads(Path(ns.snippet).read_text())
+except (OSError, ValueError) as e:
+    fail(f"cannot read/parse snippet {ns.snippet}: {e}")
+snip_hooks = snip_data.get("hooks") if isinstance(snip_data, dict) else None
+if not isinstance(snip_hooks, dict) or not snip_hooks:
+    fail(f"snippet {ns.snippet} has no 'hooks' object")
+if not any(
+    isinstance(groups, list)
+    and any(isinstance(g, dict) and isinstance(g.get("hooks"), list) for g in groups)
+    for groups in snip_hooks.values()
+):
+    fail(f"snippet {ns.snippet} contains no usable hook groups (all skipped)")
 
 try:
     cfg = json.loads(real.read_text()) if real.exists() else {}

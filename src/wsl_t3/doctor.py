@@ -6,7 +6,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import harness, judge, profiles, tokens
+from . import harness, judge, profiles, telemetry, tokens
 from .store import Store
 
 
@@ -80,14 +80,17 @@ def checks(cfg, offline=False):
             st = Store(cfg)
             la = st.last_audit()
             audit_str = f"last_audit={round((time.time() - la['ts']) / 86400, 1)}d" if la else "last_audit=never"
-
-            def count(method, table):
-                f = getattr(st, method, None)
-                return f() if f else st.db.execute(f"select count(*) from {table}").fetchone()[0]
-
             add("telemetry store", True,
-                f"cursors={count('count_cursors', 'session_cursors')} signals={count('count_signals', 'signals')} "
+                f"cursors={st.count_cursors()} signals={st.count_signals()} "
                 f"candidates={len(st.clusters(status='candidate'))} {audit_str}")
+            # surface DEGRADED-patch / audit-due notices here too (cheap variant: stored verdicts only,
+            # never re-evaluates, so it stays offline-safe); fail-open like every other doctor check
+            try:
+                notices = telemetry.check_notices(cfg, st, cheap=True)
+            except Exception:
+                notices = []
+            if notices:
+                add("telemetry notices", False, "; ".join(notices)[:160], warn=True)
         except Exception as e:  # locked / corrupt DB must not crash doctor
             add("telemetry store", False, f"db unreadable: {str(e)[:100]}")
     else:

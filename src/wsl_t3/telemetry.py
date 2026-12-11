@@ -18,8 +18,13 @@ from .store import Store
 _PRIVATE_KEY_RE = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"
 )
-# Header (and any base64 body that follows) without a matching END line, e.g. a truncated paste.
-_PRIVATE_KEY_HEADER_RE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[A-Za-z0-9+/=\s]*")
+# Header (and any base64 body lines that follow) without a matching END line, e.g. a truncated paste.
+# The body is bounded to base64-ish lines (>=10 chars) so prose after a bare header is never swallowed;
+# a header with no base64 body is still redacted on its own.
+_PRIVATE_KEY_HEADER_RE = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[ \t]*\n(?:(?:[A-Za-z0-9+/=]{10,})[ \t]*\n?)+"
+    r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+)
 _SECRET_PATTERNS = [
     re.compile(r"(?<![A-Za-z0-9])sk-(?:ant-|proj-|or-v1-)?[A-Za-z0-9_-]{16,}"),
     re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}"),
@@ -37,9 +42,10 @@ _ENV_ASSIGN_RE = re.compile(
     r"([\"']?\b[\w.-]*" + _SECRET_KEY_WORDS + r"[\"']?\s*[:=]\s*)(\"(?:[^\"\\]|\\.)*\"|'[^']*'|[^\s\"']+)",
     re.I,
 )
-# CLI flags: --token xyz, --password=xyz, --api-key xyz
+# CLI flags: --token xyz, --password=xyz, --api-key xyz. The flag name must END in a secret word
+# (before = or whitespace), so --max-tokens 3000 / --token-count 5 are not redacted.
 _SECRET_FLAG_RE = re.compile(
-    r"(--[\w-]*" + _SECRET_KEY_WORDS + r"[\w-]*(?:=|\s+))(\"[^\"]*\"|'[^']*'|[^\s\"']+)",
+    r"(--(?:[\w-]*[-_])*" + _SECRET_KEY_WORDS + r"(?:=|\s+))(\"[^\"]*\"|'[^']*'|[^\s\"']+)",
     re.I,
 )
 
@@ -426,7 +432,8 @@ def _guess_project(path: Path, base_dir: Path, host: str) -> str:
     return path.parent.name or "unknown"
 
 
-def _excluded(path: Path, base_dir: Path, host: str, cfg: dict) -> bool:
+def _glob_excluded(path: Path, base_dir: Path, cfg: dict) -> bool:
+    """Cheap path-shape exclusion (no file I/O): telemetry.exclude_globs against the path or its relative parts."""
     tcfg = cfg.get("telemetry", {})
     try:
         rel = path.relative_to(base_dir)
@@ -439,16 +446,32 @@ def _excluded(path: Path, base_dir: Path, host: str, cfg: dict) -> bool:
                 return True
         elif fnmatch.fnmatch(str(rel), g) or any(fnmatch.fnmatch(part, g) for part in rel.parts):
             return True
-
-    if tcfg.get("respect_project_exclude", True):
-        proj_excl = cfg.get("manifest", {}).get("project_exclude", [])
-        if proj_excl:
-            proj = _guess_project(path, base_dir, host)
-            for ex in proj_excl:
-                variants = {ex, ex.replace("_", "-"), ex.replace("-", "_")}
-                if proj in variants or any(part in variants for part in rel.parts):
-                    return True
     return False
+
+
+def _project_excluded(path: Path, base_dir: Path, host: str, cfg: dict, project: str | None = None) -> bool:
+    """manifest.project_exclude check. `project` (e.g. recorded on a sync cursor) avoids opening the file;
+    None infers it by reading the session head (only for new/changed files)."""
+    if not cfg.get("telemetry", {}).get("respect_project_exclude", True):
+        return False
+    proj_excl = cfg.get("manifest", {}).get("project_exclude", [])
+    if not proj_excl:
+        return False
+    try:
+        rel = path.relative_to(base_dir)
+    except ValueError:
+        rel = path
+    if project is None:
+        project = _guess_project(path, base_dir, host)
+    for ex in proj_excl:
+        variants = {ex, ex.replace("_", "-"), ex.replace("-", "_")}
+        if project in variants or any(part in variants for part in rel.parts):
+            return True
+    return False
+
+
+def _excluded(path: Path, base_dir: Path, host: str, cfg: dict) -> bool:
+    return _glob_excluded(path, base_dir, cfg) or _project_excluded(path, base_dir, host, cfg)
 
 
 # ---- Classifier Regexes & Helpers ----
@@ -1126,8 +1149,6 @@ def _sync_file(st: Store, cfg: dict, parser, path_str: str, host: str, base_dir:
                 buf = b""
                 skipping = True
                 counters["records_skipped"] += 1
-        else:
-            pass
     if not truncated:
         had_incomplete_tail = bool(buf)
 
@@ -1207,9 +1228,11 @@ def sync(cfg: dict, quiet: bool = False) -> dict:
                 break
             try:
                 p = Path(path_str)
-                if not p.is_file() or _excluded(p, base_dir, host, cfg):
+                # fast-skip invariant: unchanged files must never be opened. Cheap glob exclusion first,
+                # then os.stat + cursor; project exclusion reuses the project recorded on the cursor.
+                # _first_cwd/_guess_project (the only file reads) run only for new or changed files.
+                if not p.is_file() or _glob_excluded(p, base_dir, cfg):
                     continue
-                files_seen += 1
                 st_info = os.stat(path_str)
                 cur = st.cursor(path_str)
                 if (
@@ -1222,8 +1245,14 @@ def sync(cfg: dict, quiet: bool = False) -> dict:
                         and _is_idle(cfg, {"last_ts": cur.get("last_ts")}, st_info.st_mtime)
                     )
                 ):
+                    if _project_excluded(p, base_dir, host, cfg, cur.get("project") or None):
+                        continue
+                    files_seen += 1
                     files_skipped += 1
                     continue
+                if _excluded(p, base_dir, host, cfg):
+                    continue
+                files_seen += 1
                 if _sync_file(st, cfg, parser, path_str, host, base_dir, st_info, cur,
                               deadline, budget_bytes, counters):
                     out_of_budget = True

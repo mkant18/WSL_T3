@@ -174,8 +174,18 @@ def test_merge_hook_script(tmp_path):
     assert r.returncode != 0 and "Traceback" not in r.stderr and settings.read_text() == "{broken"
     settings.write_text('{"env": {"A": "1"}}')
     assert "added 1" in run().stdout and json.loads(settings.read_text())["env"] == {"A": "1"}
-    assert "already present" in run().stdout
+    assert "already present" in run().stdout  # genuine idempotent case: valid snippet, hooks already in
+    # fail-closed: a broken snippet must never look like "already present" (exit status is the check)
     sn.write_text(json.dumps({"hooks": {"Stop": "bad"}}))
+    r = run()
+    assert r.returncode != 0 and "already present" not in r.stdout and "no usable hook groups" in r.stderr
+    sn.write_text("{broken")
+    r = run()
+    assert r.returncode != 0 and "already present" not in r.stdout and "cannot read/parse" in r.stderr
+    sn.write_text(json.dumps({"nope": 1}))
+    r = run()
+    assert r.returncode != 0 and "no 'hooks' object" in r.stderr
+    sn = snip(tmp_path, "snip.json")  # restore the valid snippet: still the idempotent case
     r = run()
     assert r.returncode == 0 and "already present" in r.stdout
 
@@ -220,6 +230,21 @@ def test_doctor_counts_without_loading_rows(tmp_path, monkeypatch):
     monkeypatch.setattr(Store, "signals", lambda *a, **k: pytest.fail("signals() loads every row"), raising=True)
     d = {n: det for n, _, det in doctor.checks(cfg, offline=True)}
     assert "signals=0" in d["telemetry store"] and "cursors=0" in d["telemetry store"]
+
+
+def test_doctor_surfaces_telemetry_notices(tmp_path, monkeypatch):
+    """DEGRADED-patch notices must surface in doctor (cheap variant: stored verdicts only, no clustering)."""
+    monkeypatch.setenv("WSL_T3_STATE_DIR", str(tmp_path / "state"))
+    cfg = config.load()
+    st = Store(cfg)
+    st.put_patch_eval({"slug": "p1", "verdict": "DEGRADED"})
+    rows = {n: (s, det) for n, s, det in doctor.checks(cfg, offline=True)}
+    assert rows["telemetry notices"][0] == "warn"
+    assert "p1" in rows["telemetry notices"][1] and "DEGRADED" in rows["telemetry notices"][1]
+    # no degraded patches -> no notices row at all
+    st.db.execute("delete from patch_evals")
+    st.commit()
+    assert "telemetry notices" not in {n for n, _, _ in doctor.checks(cfg, offline=True)}
 
 
 def prop(**kw):

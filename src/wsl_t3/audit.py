@@ -8,6 +8,7 @@ import time
 
 from . import judge, manifest, notion, stage, tokens
 from .store import Store
+from .telemetry import _cmd_segments
 
 log = logging.getLogger(__name__)
 
@@ -21,7 +22,11 @@ HOOK_EVENTS = frozenset({
     "SessionStart", "SessionEnd", "PreCompact", "Notification",
 })
 # Hook commands come from an LLM that read untrusted transcript text: refuse anything that can exfiltrate,
-# fetch/execute remote code, obfuscate, or touch paths outside the repo.
+# fetch/execute remote code, or write outside a deliberate target. Commands are probed per _cmd_segments
+# segment (quoted strings masked), so prose in quotes (echo "...source...") never trips the word rules.
+# Deliberately absent: bare ~/$HOME arguments and absolute system paths (/usr/bin/env, ~/.local/bin) —
+# the repo's own committed hooks use those; the genuinely dangerous shapes (redirects to /, ~, $HOME, ../,
+# rm -, sudo, curl|sh, interpreters with -c/-e, $( ), backticks) stay blocked below.
 _DANGEROUS_CMD = [
     re.compile(p, re.I) for p in (
         r"\b(?:curl|wget|nc|ncat|netcat|socat|telnet|ssh|scp|sftp|ftp|rsync)\b",
@@ -32,8 +37,7 @@ _DANGEROUS_CMD = [
         r"\brm\s+-|\bsudo\b|\bchmod\b|\bchown\b|\bmkfs\b|\bdd\s+if=",
         r"\$\(|`|<\(",
         r">>?\s*(?:/|~|\$HOME|\.\./)",
-        r"\.\./|(?:^|[\s=:'\"])~|\$HOME\b",
-        r"(?:^|[\s=:'\"])/(?:etc|usr|bin|sbin|root|home|var|mnt|dev|proc|sys|tmp|opt)\b",
+        r"\.\./",
     )
 ]
 
@@ -324,9 +328,10 @@ def _check_hook_artifact(art: dict) -> None:
                     raise ValueError("each hook must be {type: 'command', command: <non-empty string>}")
                 if len(cmd) > 500:
                     raise ValueError("hook command longer than 500 chars")
-                for pat in _DANGEROUS_CMD:
-                    if pat.search(cmd):
-                        raise ValueError(f"hook command rejected as unsafe (matches {pat.pattern!r})")
+                for seg in _cmd_segments(cmd):  # quoted text (echo messages) is masked, not a command
+                    for pat in _DANGEROUS_CMD:
+                        if pat.search(seg):
+                            raise ValueError(f"hook command rejected as unsafe (matches {pat.pattern!r})")
 
 
 def _validate_artifact(lever: str, art, prop: dict, slug: str | None = None) -> tuple[str, str]:
@@ -707,6 +712,11 @@ def evaluate(cfg, slug, since=None, min_turns=None, recluster=True) -> dict:
 
     if recluster:
         cluster.cluster_signals(cfg, st)
+        # cluster_signals may rewrite this patch's cluster_id/fingerprint (embedder reset + carry_over
+        # remap): re-read the row so the checks below use the post-recluster values, not a stale copy.
+        fresh = st.patch_eval(row["slug"])
+        if fresh:
+            row = fresh
 
     cid = row.get("cluster_id")
     if cid is not None and st.cluster(cid) is None:

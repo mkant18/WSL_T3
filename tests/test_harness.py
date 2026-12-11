@@ -84,6 +84,35 @@ def test_install_sandbox(sb):
     assert rows and all(l.split()[0] == "ok" for l in rows), rows
 
 
+def test_hook_merge_status_without_manifest(sb):
+    """Hooks installed but no managed_hooks.json (fresh/legacy state) must not spuriously warn;
+    install still migrates legacy hooks and adopts them into the manifest on the next run."""
+    settings = sb.home / ".claude" / "settings.json"
+    # precise filter: the tmp_path column contains the test name, so match the check name only
+    hook_rows = lambda: [l for l in sb.run("doctor", "--offline", ok=False).stdout.splitlines()
+                         if "harness hook_merge" in l]
+
+    # nothing installed at all -> warn
+    assert hook_rows()[0].split()[0] == "warn"
+
+    # legacy state: old-form telemetry hook + current web-fallback hook, no manifest -> ok
+    settings.write_text(json.dumps({"hooks": {
+        "SessionEnd": [{"hooks": [{"type": "command",
+                                   "command": "python3 -m wsl_t3.cli log sync --quiet || true"}]}],
+        "PostToolUse": [{"matcher": "WebFetch|WebSearch",
+                         "hooks": [{"type": "command", "command": "python3 ~/.local/bin/web_fallback.py"}]}],
+    }}))
+    assert hook_rows()[0].split()[0] == "ok"
+
+    # the next install still performs the migration/adoption (install uses the strict check)
+    assert "merge hooks" in sb.run("install").stdout
+    cmds = [h["command"] for g in json.loads(settings.read_text())["hooks"]["SessionEnd"] for h in g["hooks"]]
+    assert any("-I -m wsl_t3.cli log sync" in c for c in cmds), cmds
+    assert "python3 -m wsl_t3.cli log sync --quiet || true" not in cmds
+    assert (sb.repo / "state" / "managed_hooks.json").is_file()
+    assert hook_rows()[0].split()[0] == "ok"
+
+
 def test_apply_and_rollback_local(sb):
     main0, tree0 = sb.git("rev-parse", "main"), sb.git("rev-parse", "main^{tree}")
     sb.run("apply", "fixture-skill", "--local-only")

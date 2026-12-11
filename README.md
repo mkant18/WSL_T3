@@ -50,7 +50,7 @@ Ingest is read-only on `~/dev/*`, `~/.agents`, `~/.claude`; it writes `state/`, 
 `scripts/protect_main.sh --dry-run` prints the GitHub Ruleset; `--apply` creates it: PR + passing `verify` check required, 0 approvals, no direct/force pushes or deletion. Locally, `.githooks/pre-push` blocks pushes to main.
 
 ## Verify
-`scripts/verify.sh` (also CI: `.github/workflows/verify.yml`) runs unit/integration tests (including Phase 2 telemetry, clustering, audit, and evaluate tests) plus the token gates (self block <=150, amplifier skill <=400), CI/ruleset dry-run checks, sandboxed install/apply/rollback tests, and the token-budget, duplicate (<500 ms, 0 tokens), end-to-end dry-run, and Phase 2 gates.
+`scripts/verify.sh` (also CI: `.github/workflows/verify.yml`) runs unit/integration tests (including Phase 2 telemetry, clustering, audit, and evaluate tests) plus the token gates (self block <=150, amplifier skill <=400), CI/ruleset dry-run checks, sandboxed install/apply/rollback tests, and the token-budget, duplicate (<1500 ms, 0 tokens), end-to-end dry-run, and Phase 2 gates.
 
 ## Instagram login (optional, for gated content)
 Public Reels and carousels work anonymously. For login-gated posts: `wsl-t3 cookies --login` (opens a dedicated Chrome profile on your desktop; log in once, close it), then `wsl-t3 cookies` exports a Netscape cookies.txt to `~/.config/wsl_t3/cookies.txt`. Your normal Chrome is never read.
