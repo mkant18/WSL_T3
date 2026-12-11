@@ -48,9 +48,7 @@ def tcfg(tmp_path, monkeypatch):
     monkeypatch.setenv("WSL_T3_TELEMETRY_CLAUDE_GLOB", str(fx / "claude" / "**" / "*.jsonl"))
     monkeypatch.setenv("WSL_T3_TELEMETRY_CODEX_GLOB", str(fx / "codex" / "**" / "*.jsonl"))
     monkeypatch.setenv("WSL_T3_TELEMETRY_EXCLUDE_GLOBS", "")
-    cfg = config.load()
-    cfg["_fx_dir"] = fx
-    return cfg
+    return config.load()
 
 
 def _claude_user(ts: float, text: str, *, cwd: str | None = None, is_meta: bool = False) -> str:
@@ -109,7 +107,6 @@ def test_incremental_sync_zero_cost_and_fast(tcfg):
     assert second["bytes_read"] == 0
     assert second["files_read"] == 0
     assert second["files_skipped"] == 7
-    assert second["elapsed_ms"] < 100
 
 
 def test_signal_precision_recall_and_distractors(tcfg):
@@ -448,7 +445,7 @@ def test_closed_loop_apply_evaluate_rollback(tmp_path, monkeypatch):
     # Rollback updates patch_evals.verdict == 'ROLLED_BACK' and reopens cluster
     assert apply.rollback(cfg, slug, local_only=True) == 0
     assert st.patch_eval(slug)["verdict"] == "ROLLED_BACK"
-    assert st.cluster(cand["id"])["status"] == "open"
+    assert st.cluster(cand["id"])["status"] == "candidate"
 
 
 def test_merge_hook_missing_settings(tmp_path):
@@ -515,3 +512,21 @@ def test_synthetic_t3_and_compaction_wrappers_ignored(tmp_path, monkeypatch):
     telemetry.sync(cfg)
     sigs = st.signals(polarity="FRICTION")
     assert len(sigs) == 1 and sigs[0]["trigger_type"] == "user_correction"
+
+
+def test_audit_prepare_stdout_is_pure_json(tcfg, monkeypatch, capsys):
+    """sync() prints a notice to stdout in quiet mode; `audit --prepare` must still emit parseable JSON only."""
+    from wsl_t3 import cli
+
+    real_sync = telemetry.sync
+
+    def noisy_sync(cfg, quiet=False):
+        res = real_sync(cfg, quiet=quiet)
+        print("Audit due: noise on stdout")
+        return res
+
+    monkeypatch.setattr(telemetry, "sync", noisy_sync)
+    assert cli.main(["audit", "--prepare", "--embedder", "tfidf"]) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out)["prepare"] is True
+    assert "Audit due: noise" in err

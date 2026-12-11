@@ -25,7 +25,36 @@ _GENERIC_TRIGGER_WORDS = frozenset({
     "why", "did", "don", "dont", "use", "run", "change",
 })
 
-_WORD_RE = re.compile(r"[a-z0-9_.-]+")
+_WORD_RE = re.compile(r"[\w.\-]+")  # unicode-aware (str patterns are UNICODE by default); callers lowercase first
+
+
+def embedder_key(cfg, resolved: str) -> str:
+    """Identity stored on clusters: a different fastembed model (and so dimension) must not reuse old centroids."""
+    if resolved == "fastembed":
+        return f"fastembed:{cfg.get('telemetry', {}).get('fastembed_model', 'BAAI/bge-small-en-v1.5')}"
+    return resolved
+
+
+_STATUS_RANK = {"dismissed": 1, "staged": 2, "applied": 3}
+
+
+def _carry_over(st, snapshot: list[dict]) -> None:
+    """Map pre-reset clusters onto the rebuilt ones by member-signal majority; keep status and patch_evals links."""
+    if not snapshot:
+        return
+    sig2cid = {s["id"]: s["cluster_id"] for s in st.signals() if s.get("cluster_id") is not None}
+    best: dict[int, tuple[str, str | None]] = {}
+    for old in snapshot:
+        votes = Counter(sig2cid[i] for i in old["signal_ids"] if i in sig2cid)
+        if not votes:
+            continue
+        new_cid = sorted(votes.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+        new_cl = st.cluster(new_cid)
+        st.remap_patch_eval_cluster(old["id"], new_cid, (new_cl or {}).get("fingerprint"), commit=False)
+        if _STATUS_RANK.get(old["status"], 0) > _STATUS_RANK.get(best.get(new_cid, ("", None))[0], 0):
+            best[new_cid] = (old["status"], old.get("status_reason"))
+    for new_cid, (status, reason) in best.items():
+        st.set_cluster_status(new_cid, status, reason=reason, commit=False)
 
 
 def resolve_embedder(cfg, embedder=None) -> str:
@@ -208,8 +237,13 @@ def embed_fastembed(signals: list[dict], cfg) -> list[list[float]]:
         return []
     from fastembed import TextEmbedding
 
-    model_name = cfg.get("telemetry", {}).get("fastembed_model", "BAAI/bge-small-en-v1.5")
-    model = TextEmbedding(model_name=model_name)
+    tcfg = cfg.get("telemetry", {})
+    model_name = tcfg.get("fastembed_model", "BAAI/bge-small-en-v1.5")
+    cache_dir = Path(os.environ.get("FASTEMBED_CACHE_PATH") or "~/.cache/fastembed").expanduser()
+    kwargs = {"model_name": model_name, "cache_dir": str(cache_dir)}
+    if not tcfg.get("allow_model_download", False):
+        kwargs["local_files_only"] = True  # same cache/offline policy resolve_embedder checked
+    model = TextEmbedding(**kwargs)
     texts = [f"{s.get('struct_tags', '')} | {s.get('window_text', '')}" for s in signals]
     return [_normalize([float(x) for x in v]) for v in model.embed(texts)]
 
@@ -331,7 +365,8 @@ def cluster_signals(cfg, st, embedder=None, threshold=None) -> dict:
         else float(tcfg.get(f"{resolved}_threshold", 0.35 if resolved == "tfidf" else 0.72))
     )
 
-    preserved = st.reset_clusters_for_embedder(resolved, commit=False)
+    ekey = embedder_key(cfg, resolved)
+    snapshot = st.reset_clusters_for_embedder(ekey, commit=False)
     unclustered = st.signals(unclustered_only=True)
     if unclustered:
         vecs = embed_tfidf(unclustered) if resolved == "tfidf" else embed_fastembed(unclustered, cfg)
@@ -406,6 +441,29 @@ def cluster_signals(cfg, st, embedder=None, threshold=None) -> dict:
             impact_score = round(session_count * avg_sev * (1.25 if len(hosts) >= 2 else 1.0), 2)
 
             fp, exemplar = _cluster_metadata(cfg, members, pol)
+            if not existing:
+                # A new pool entry can hash to the fingerprint of a stored cluster (or of another new
+                # entry upserted earlier in this run); merge into it instead of overwriting its stats.
+                clash = st.cluster_by_fp(fp)
+                if clash is not None:
+                    existing = clash
+                    entry["cid"] = clash["id"]
+                    old_members = st.signals(cluster_id=clash["id"])
+                    old_c = unpack_vec(clash.get("centroid_blob") or b"")
+                    old_n = len(old_members)
+                    if old_c and len(old_c) == len(entry["centroid"]):
+                        entry["centroid"] = _normalize(
+                            [a * old_n + b * entry["n"] for a, b in zip(old_c, entry["centroid"])]
+                        )
+                    members = old_members + entry["new_signals"]
+                    session_count = len({s["session_path"] for s in members if s.get("session_path")}) or len(members)
+                    ts_vals = [s["ts"] for s in members if s.get("ts") is not None]
+                    first_ts = min(ts_vals) if ts_vals else None
+                    last_ts = max(ts_vals) if ts_vals else None
+                    avg_sev = sum(s.get("severity", 1) for s in members) / len(members)
+                    hosts = {s["host"] for s in members if s.get("host")}
+                    impact_score = round(session_count * avg_sev * (1.25 if len(hosts) >= 2 else 1.0), 2)
+                    _, exemplar = _cluster_metadata(cfg, members, pol)
             if existing:
                 fp = existing["fingerprint"]
                 old_ex = existing.get("exemplar") or {}
@@ -413,7 +471,7 @@ def cluster_signals(cfg, st, embedder=None, threshold=None) -> dict:
                     if k in old_ex:
                         exemplar[k] = old_ex[k]
 
-            prev_status = (existing or {}).get("status") or preserved.get(fp)
+            prev_status = (existing or {}).get("status")
             if prev_status in ("staged", "applied", "dismissed"):
                 status = prev_status
                 force_status = True
@@ -427,7 +485,7 @@ def cluster_signals(cfg, st, embedder=None, threshold=None) -> dict:
             cid = st.upsert_cluster(
                 {
                     "polarity": pol,
-                    "embedder": resolved,
+                    "embedder": ekey,
                     "fingerprint": fp,
                     "count": len(members),
                     "session_count": session_count,
@@ -444,6 +502,7 @@ def cluster_signals(cfg, st, embedder=None, threshold=None) -> dict:
             for sig in entry["new_signals"]:
                 st.set_signal_cluster(sig["id"], cid, commit=False)
 
+    _carry_over(st, snapshot)
     st.commit()
 
     final = st.clusters()

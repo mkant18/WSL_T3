@@ -44,7 +44,10 @@ class Store:
     def __init__(self, cfg):
         self.db = sqlite3.connect(cfg["paths"]["state_dir"] / "wsl_t3.db", timeout=5.0)
         self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA journal_mode=WAL;")
+        try:
+            self.db.execute("PRAGMA journal_mode=WAL;")
+        except sqlite3.DatabaseError:
+            pass  # e.g. drvfs (/mnt/c) cannot do WAL; stay on the default journal
         self.db.execute("PRAGMA busy_timeout=5000;")
         self.db.executescript(SCHEMA)
 
@@ -150,6 +153,9 @@ class Store:
         if commit:
             self.db.commit()
 
+    def count_cursors(self):
+        return self._one("select count(*) from session_cursors")[0]
+
     def cursors(self, since_ts=None):
         if since_ts is not None:
             rows = self.db.execute(
@@ -178,6 +184,9 @@ class Store:
         if commit:
             self.db.commit()
         return cur.rowcount > 0
+
+    def count_signals(self):
+        return self._one("select count(*) from signals")[0]
 
     def signals(self, polarity=None, unclustered_only=False, since_ts=None, cluster_id=None):
         clauses, params = [], []
@@ -283,20 +292,36 @@ class Store:
             self.db.commit()
 
     def reset_clusters_for_embedder(self, embedder, commit=True):
+        """Drop all clusters when the embedder identity changed; return a snapshot of the ones that carry state
+        (non-open status or referenced by a patch_eval) with their member signal ids, so callers can re-map them."""
         mismatch = self._one("select 1 from clusters where embedder!=? limit 1", embedder)
         if not mismatch:
-            return {}
-        preserved = {
-            r["fingerprint"]: r["status"]
-            for r in self.db.execute(
-                "select fingerprint, status from clusters where status in ('staged','applied','dismissed')"
-            )
-        }
+            return []
+        snapshot = []
+        rows = self.db.execute(
+            "select id, fingerprint, status, exemplar_json from clusters where status in ('staged','applied','dismissed') "
+            "or id in (select cluster_id from patch_evals where cluster_id is not null)"
+        ).fetchall()
+        for r in rows:
+            ids = [x[0] for x in self.db.execute("select id from signals where cluster_id=?", (r["id"],))]
+            ex = json.loads(r["exemplar_json"] or "{}")
+            snapshot.append({
+                "id": r["id"], "fingerprint": r["fingerprint"], "status": r["status"],
+                "status_reason": ex.get("status_reason"), "signal_ids": ids,
+            })
         self.db.execute("update signals set cluster_id=null")
         self.db.execute("delete from clusters")
         if commit:
             self.db.commit()
-        return preserved
+        return snapshot
+
+    def remap_patch_eval_cluster(self, old_id, new_id, fingerprint=None, commit=True):
+        self.db.execute(
+            "update patch_evals set cluster_id=?, fingerprint=coalesce(?, fingerprint) where cluster_id=?",
+            (new_id, fingerprint, old_id),
+        )
+        if commit:
+            self.db.commit()
 
     # ---- telemetry: audits
     @staticmethod

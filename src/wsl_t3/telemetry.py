@@ -5,8 +5,9 @@ import glob
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
+import sys
 import time
 
 from . import tokens
@@ -17,8 +18,10 @@ from .store import Store
 _PRIVATE_KEY_RE = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"
 )
+# Header (and any base64 body that follows) without a matching END line, e.g. a truncated paste.
+_PRIVATE_KEY_HEADER_RE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[A-Za-z0-9+/=\s]*")
 _SECRET_PATTERNS = [
-    re.compile(r"sk-(?:ant-|proj-|or-v1-)?[A-Za-z0-9_-]{16,}"),
+    re.compile(r"(?<![A-Za-z0-9])sk-(?:ant-|proj-|or-v1-)?[A-Za-z0-9_-]{16,}"),
     re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}"),
     re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
     re.compile(r"AKIA[0-9A-Z]{16}"),
@@ -28,8 +31,16 @@ _SECRET_PATTERNS = [
 ]
 _AUTH_HEADER_RE = re.compile(r"(Authorization\s*:\s*(?:Bearer|Basic)\s+)[^\s\"']+")
 _BEARER_RE = re.compile(r"\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}")
+_SECRET_KEY_WORDS = r"(?:api[_-]?key|secret|token|password|passwd|private[_-]?key|access[_-]?key)"
+# KEY=value, "key": "value", key: value (env files, JSON, YAML); the key name must END in a secret word.
 _ENV_ASSIGN_RE = re.compile(
-    r"\b([A-Za-z0-9_]*(?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_KEY|ACCESS_KEY)\s*=\s*)([^\s\"']+|\"[^\"]*\"|'[^']*')"
+    r"([\"']?\b[\w.-]*" + _SECRET_KEY_WORDS + r"[\"']?\s*[:=]\s*)(\"(?:[^\"\\]|\\.)*\"|'[^']*'|[^\s\"']+)",
+    re.I,
+)
+# CLI flags: --token xyz, --password=xyz, --api-key xyz
+_SECRET_FLAG_RE = re.compile(
+    r"(--[\w-]*" + _SECRET_KEY_WORDS + r"[\w-]*(?:=|\s+))(\"[^\"]*\"|'[^']*'|[^\s\"']+)",
+    re.I,
 )
 
 
@@ -38,8 +49,10 @@ def redact_secrets(text: str) -> str:
     if not text:
         return text
     out = _PRIVATE_KEY_RE.sub("[REDACTED_KEY]", text)
+    out = _PRIVATE_KEY_HEADER_RE.sub("[REDACTED_KEY]", out)
     out = _AUTH_HEADER_RE.sub(r"\1[REDACTED]", out)
     out = _BEARER_RE.sub(r"\1[REDACTED]", out)
+    out = _SECRET_FLAG_RE.sub(r"\1[REDACTED]", out)
     out = _ENV_ASSIGN_RE.sub(r"\1[REDACTED]", out)
     for pat in _SECRET_PATTERNS:
         out = pat.sub("[REDACTED]", out)
@@ -106,6 +119,30 @@ def _extract_claude_user(raw: str) -> tuple[str, list[str]]:
     return cleaned, skills
 
 
+def _to_str(v) -> str:
+    """Coerce an untrusted JSON value to text (str as-is, block lists joined, else empty)."""
+    if isinstance(v, str):
+        return v
+    if isinstance(v, list):
+        return _extract_block_text(v)
+    return ""
+
+
+_SHELL_NAMES = frozenset({"sh", "bash", "zsh", "dash", "fish", "ksh"})
+
+
+def _cmd_str(v) -> str:
+    """Normalize a shell command (str, argv list, or junk) to a string."""
+    if isinstance(v, str):
+        return v
+    if isinstance(v, (list, tuple)):
+        argv = [str(x) for x in v if isinstance(x, (str, int, float))]
+        if len(argv) >= 3 and os.path.basename(argv[0]) in _SHELL_NAMES and re.fullmatch(r"-[a-z]*c[a-z]*", argv[1]):
+            return argv[-1]
+        return " ".join(argv)
+    return ""
+
+
 def _extract_block_text(content) -> str:
     if isinstance(content, str):
         return content
@@ -134,10 +171,12 @@ def parse_claude_line(rec: dict) -> list[dict]:
 
     ts = _parse_ts(rec.get("timestamp"))
     events = []
-    if rec.get("cwd"):
+    if isinstance(rec.get("cwd"), str) and rec["cwd"]:
         events.append({"kind": "meta", "ts": ts, "cwd": rec["cwd"], "model": None})
 
-    msg = rec.get("message") or {}
+    msg = rec.get("message")
+    if not isinstance(msg, dict):
+        msg = {}
     content = msg.get("content")
 
     if rtype == "user":
@@ -159,11 +198,11 @@ def parse_claude_line(rec: dict) -> list[dict]:
                         "text": _extract_block_text(block.get("content")),
                     })
                 elif btype == "text":
-                    cleaned, skills = _extract_claude_user(block.get("text") or "")
+                    cleaned, skills = _extract_claude_user(_to_str(block.get("text")))
                     if (cleaned or skills) and not _SYNTHETIC_USER_RE.match(cleaned):
                         events.append({"kind": "human", "ts": ts, "text": cleaned, "skills": skills})
     else:
-        model = msg.get("model")
+        model = msg.get("model") if isinstance(msg.get("model"), str) else None
         if model:
             events.append({"kind": "meta", "ts": ts, "cwd": None, "model": model})
         if isinstance(content, list):
@@ -177,13 +216,13 @@ def parse_claude_line(rec: dict) -> list[dict]:
                     events.append({
                         "kind": "tool_call",
                         "ts": ts,
-                        "id": block.get("id") or "",
-                        "name": block.get("name") or "",
+                        "id": _to_str(block.get("id")),
+                        "name": _to_str(block.get("name")),
                         "input": block.get("input") if isinstance(block.get("input"), dict) else {},
                         "model": model,
                     })
                 elif btype == "text":
-                    txt = (block.get("text") or "").strip()
+                    txt = _to_str(block.get("text")).strip()
                     if txt:
                         events.append({"kind": "assistant_text", "ts": ts, "text": txt, "model": model})
         elif isinstance(content, str) and content.strip():
@@ -219,8 +258,10 @@ def parse_codex_line(rec: dict) -> list[dict]:
         return []
 
     if rtype in ("session_meta", "turn_context"):
-        if payload.get("cwd") or payload.get("model"):
-            return [{"kind": "meta", "ts": ts, "cwd": payload.get("cwd"), "model": payload.get("model")}]
+        cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+        model = payload.get("model") if isinstance(payload.get("model"), str) else None
+        if cwd or model:
+            return [{"kind": "meta", "ts": ts, "cwd": cwd, "model": model}]
         return []
 
     if rtype == "response_item":
@@ -241,16 +282,16 @@ def parse_codex_line(rec: dict) -> list[dict]:
             return []
 
         if ptype in ("custom_tool_call", "function_call"):
-            raw_name = payload.get("name") or ""
+            raw_name = _to_str(payload.get("name"))
             raw_args = payload.get("arguments") if "arguments" in payload else payload.get("input")
             args = _parse_codex_args(raw_args)
             if raw_name in ("shell_command", "exec_command", "shell"):
                 name = "Bash"
-                cmd = args.get("cmd") or args.get("command") or args.get("raw") or ""
+                cmd = _cmd_str(args.get("cmd") or args.get("command") or args.get("raw"))
                 inp = {**args, "command": cmd}
             elif raw_name in ("apply_patch", "patch"):
                 name = "Edit"
-                fp = args.get("file_path") or args.get("path") or ""
+                fp = _to_str(args.get("file_path") or args.get("path"))
                 if not fp and isinstance(args.get("raw"), str):
                     m = _CODEX_PATCH_FILE_RE.search(args["raw"])
                     if m:
@@ -262,7 +303,7 @@ def parse_codex_line(rec: dict) -> list[dict]:
             return [{
                 "kind": "tool_call",
                 "ts": ts,
-                "id": payload.get("call_id") or payload.get("id") or "",
+                "id": _to_str(payload.get("call_id") or payload.get("id")),
                 "name": name,
                 "input": inp,
                 "model": None,
@@ -271,8 +312,15 @@ def parse_codex_line(rec: dict) -> list[dict]:
         if ptype in ("custom_tool_call_output", "function_call_output"):
             out = payload.get("output", "")
             is_error = False
+            if isinstance(out, str) and out.lstrip().startswith("{"):
+                try:
+                    parsed_out = json.loads(out)
+                except json.JSONDecodeError:
+                    parsed_out = None
+                if isinstance(parsed_out, dict) and isinstance(parsed_out.get("metadata"), dict):
+                    out = parsed_out
             if isinstance(out, dict):
-                out_text = out.get("output") if isinstance(out.get("output"), str) else json.dumps(out)
+                out_text = out.get("output") if isinstance(out.get("output"), str) else json.dumps(out, default=str)
                 meta = out.get("metadata")
                 if isinstance(meta, dict) and meta.get("exit_code") is not None:
                     try:
@@ -287,7 +335,7 @@ def parse_codex_line(rec: dict) -> list[dict]:
             return [{
                 "kind": "tool_result",
                 "ts": ts,
-                "tool_use_id": payload.get("call_id") or payload.get("id") or "",
+                "tool_use_id": _to_str(payload.get("call_id") or payload.get("id")),
                 "is_error": is_error,
                 "text": out_text,
             }]
@@ -313,17 +361,68 @@ def _source_base_dir(pattern: str) -> Path:
     return Path(*parts) if parts else Path(".")
 
 
+_HEAD_SCAN_BYTES = 16384
+
+
+def _first_cwd(path: Path) -> str | None:
+    """First cwd recorded near the head of a session file (claude: top-level, codex: payload)."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(_HEAD_SCAN_BYTES)
+    except OSError:
+        return None
+    for raw in head.split(b"\n")[:-1] if len(head) >= _HEAD_SCAN_BYTES else head.split(b"\n"):
+        if b"cwd" not in raw:
+            continue
+        try:
+            rec = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        payload = rec.get("payload")
+        cwd = rec.get("cwd") or (payload.get("cwd") if isinstance(payload, dict) else None)
+        if isinstance(cwd, str) and cwd:
+            return cwd
+    return None
+
+
+def _project_from_cwd(cwd) -> str:
+    """Directory name of a cwd; POSIX or Windows (C:\\..., \\\\wsl$\\...) style."""
+    if not isinstance(cwd, str) or not cwd.strip():
+        return ""
+    c = cwd.strip()
+    if re.match(r"^[A-Za-z]:[\\/]", c) or c.startswith("\\\\"):
+        return PureWindowsPath(c).name
+    return PurePosixPath(c).name
+
+
+def _strip_home_prefix(folder: str) -> str:
+    """Drop the mangled home-dir prefix from a Claude project folder like -home-micha-dev-wsl-t3."""
+    home = re.sub(r"[^A-Za-z0-9]", "-", str(Path.home()))
+    if folder == home:
+        return "home"
+    if folder.startswith(home + "-"):
+        return folder[len(home) + 1:]
+    return folder.lstrip("-")
+
+
 def _guess_project(path: Path, base_dir: Path, host: str) -> str:
+    """Project name: the session's first cwd when recorded, else the (home-stripped) folder name.
+
+    Mangled folder names are lossy ('-' stands for '/', '.', '_' and real dashes), so they are
+    never split on '-'.
+    """
+    cwd_name = _project_from_cwd(_first_cwd(path))
+    if cwd_name:
+        return cwd_name
     try:
         rel = path.relative_to(base_dir)
     except ValueError:
         rel = path
     if host == "claude" and len(rel.parts) >= 2:
         folder = rel.parts[0]
-        if folder.startswith("-"):
-            segs = [s for s in folder.split("-") if s]
-            return segs[-1] if segs else folder
-        return folder
+        return _strip_home_prefix(folder) if folder.startswith("-") else folder
     return path.parent.name or "unknown"
 
 
@@ -343,23 +442,65 @@ def _excluded(path: Path, base_dir: Path, host: str, cfg: dict) -> bool:
 
     if tcfg.get("respect_project_exclude", True):
         proj_excl = cfg.get("manifest", {}).get("project_exclude", [])
-        proj = _guess_project(path, base_dir, host)
-        for ex in proj_excl:
-            if proj == ex:
-                return True
-            ex_dash = ex.replace("_", "-")
-            for part in rel.parts:
-                if part == ex or part.endswith(f"-{ex}") or part.endswith(f"-{ex_dash}"):
+        if proj_excl:
+            proj = _guess_project(path, base_dir, host)
+            for ex in proj_excl:
+                variants = {ex, ex.replace("_", "-"), ex.replace("-", "_")}
+                if proj in variants or any(part in variants for part in rel.parts):
                     return True
     return False
 
 
 # ---- Classifier Regexes & Helpers ----
 
-_SLASH_SKILL_RE = re.compile(r"(?:^|\s)/([a-z0-9][a-z0-9-]{2,})(?![/\w])")
+# A slash-skill only counts at the very start of the message (or in a <command-name> tag, handled
+# by _extract_claude_user); '/api', '/mnt/c/...' inside prose or paths are not skills.
+_SLASH_SKILL_RE = re.compile(r"^\s*/([a-z0-9][a-z0-9-]{2,})(?![/\w.])")
 _READ_SKILL_RE = re.compile(r"skills/([a-z0-9-]+)/SKILL\.md")
-_GIT_REVERT_RE = re.compile(r"\bgit\s+(?:reset|checkout\s+--|restore|stash(?:\s+push)?)\b")
-_WIN_SHIP_CMD_RE = re.compile(r"\b(?:git\s+(?:commit|push)|gh\s+pr\s+create)\b")
+_GIT_PREFIX = r"^git\s+(?:(?:-C\s+\S+|-c\s+\S+|--no-pager|--git-dir=\S+|--work-tree=\S+)\s+)*"
+_GIT_REVERT_RE = re.compile(
+    _GIT_PREFIX + r"(?:reset\b.*\s--hard\b|checkout\b.*\s--(?:\s|$)|restore\b|revert\b"
+    r"|stash(?:\s+(?:push|save)\b.*|\s+-\S.*)?$)"
+)
+_GIT_RESTORE_STAGED_RE = re.compile(r"\s(?:--staged|-S)\b")
+_WIN_SHIP_CMD_RE = re.compile(_GIT_PREFIX + r"(?:commit|push)\b|^gh\s+pr\s+create\b")
+_SHELL_WRAP_RE = re.compile(r"^(?:\S*/)?(?:ba|z|da|k)?sh\s+-[a-z]*c\s+(['\"])(.*)\1\s*$", re.S)
+_CMD_SPLIT_RE = re.compile(r"&&|\|\||[;|\n]")
+_ASSIGN_WORD_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=\S*\s+")
+
+
+def _cmd_segments(cmd: str) -> list[str]:
+    """Split a shell line into simple commands, unwrapping 'bash -lc ...', env prefixes, sudo and cd."""
+    cmd = (cmd or "").strip()
+    m = _SHELL_WRAP_RE.match(cmd)
+    if m:
+        cmd = m.group(2)
+    out = []
+    masked = re.sub(r'"[^"]*"|\'[^\']*\'', '""', cmd)  # quoted text (commit messages, echo) is not a command
+    for seg in _CMD_SPLIT_RE.split(masked):
+        seg = seg.strip()
+        while True:
+            new = _ASSIGN_WORD_RE.sub("", seg, count=1)
+            new = re.sub(r"^(?:sudo|command|time|nohup)\s+", "", new)
+            if new == seg:
+                break
+            seg = new
+        if seg and not re.match(r"^cd(?:\s|$)", seg):
+            out.append(seg)
+    return out
+
+
+def _is_git_revert(cmd: str) -> bool:
+    for seg in _cmd_segments(cmd):
+        if _GIT_REVERT_RE.search(seg):
+            if re.match(_GIT_PREFIX + r"restore\b", seg) and _GIT_RESTORE_STAGED_RE.search(seg):
+                continue
+            return True
+    return False
+
+
+def _is_ship_cmd(cmd: str) -> bool:
+    return any(_WIN_SHIP_CMD_RE.search(seg) for seg in _cmd_segments(cmd))
 _USER_INTERRUPT_RE = re.compile(
     r"(?i)(user doesn't want to proceed|request interrupted by user|rejected by user|user denied|interrupted by user)"
 )
@@ -367,11 +508,16 @@ _BENIGN_PHRASE_RE = re.compile(
     r"(?i)\b(no problem|no worries|no need|don't worry|dont worry|not a problem|no rush|no thanks|"
     r"nothing wrong|no issues?|no errors?|no changes? needed|never mind,? looks good|all good)\b"
 )
+# Questions about wrongness ("what's wrong with the test?") are inquiries, not corrections.
+_WRONG_INQUIRY_RE = re.compile(
+    r"(?i)\b(?:what(?:'s|s| is| was| went| went)?|anything|something|nothing|how|why is it|is there) wrong\b|\bwrong with\b|\bwent wrong\b"
+)
 _USER_CORRECTION_RE = re.compile(
-    r"(?i)(?:^|\b)(?:no[,!.:\s]+(?:that|don't|stop|revert|wrong|wait|not|undo)|that(?:'s| is) wrong|\bwrong\b|"
+    r"(?i)(?:^|\b)(?:no[,!.:\s]+(?:that|don't|stop|revert|wrong|wait|not|undo)|"
+    r"that(?:'s| is) wrong|\bwrong\b|"
     r"\bstop\b(?:\s+(?:doing|that|editing|pushing)|[!.]|$)|why did you|revert (?:that|this|it|the)|"
     r"undo (?:that|this|the)|don't (?:do that|touch|edit|commit|push|modify|run|use)|"
-    r"do not (?:touch|commit|push|edit)|(?:still |that )?broke(?:n)?\b|not what i asked|actually no\b|please don't)"
+    r"do not (?:touch|commit|push|edit)|(?:still|that|it(?:'s| is)?|you)\s+broke(?:n)?\b|not what i asked|actually no\b|please don't)"
 )
 _USER_APPROVAL_RE = re.compile(
     r"(?i)\b(perfect|looks good|lgtm|great(?: job| work)?|ship it|awesome|nailed it|nice work|works great|exactly what i wanted)\b"
@@ -379,59 +525,79 @@ _USER_APPROVAL_RE = re.compile(
 _HUMAN_SHIP_INTENT_RE = re.compile(r"(?i)\b(?:push|commit|ship it|open\b.*\bpr|create\b.*\bpr)\b")
 
 
+_ERR_LINE_RE = re.compile(r"(?i)error|exception|fail|fatal|denied|not found|no such|cannot|can't|assert|invalid|refused|timed? ?out")
+_ERR_SKIP_RE = re.compile(r"(?i)^(?:exit(?:ed)?(?: with)? (?:code|status)\s*:?\s*\d+|traceback \(most recent call last\):?|\W+)$")
+_OPAQUE_RE = re.compile(r"[A-Za-z0-9+/=_-]{24,}")
+
+
 def _err_sig(text: str) -> str:
-    for line in (text or "").splitlines():
-        s = line.strip()
-        if not s:
+    """Stable, secret-free signature: the first meaningful error line, redacted and normalized."""
+    first = ""
+    for line in redact_secrets(text or "").splitlines():
+        s_ = line.strip()
+        if not s_ or _ERR_SKIP_RE.match(s_):
             continue
-        norm = re.sub(r"[^a-z0-9]+", "_", s.lower()).strip("_")
-        if norm:
-            return norm[:40]
-    return "error"
+        if _ERR_LINE_RE.search(s_):
+            first = s_
+            break
+        first = first or s_
+    norm = re.sub(r"[^a-z0-9]+", "_", _OPAQUE_RE.sub("x", first).lower()).strip("_")
+    norm = re.sub(r"\d+", "n", norm)
+    return norm[:40] or "error"
+
+
+_CMD_MULTIPLEXERS = frozenset({
+    "git", "npm", "pnpm", "yarn", "uv", "pip", "pip3", "cargo", "docker", "gh", "make", "kubectl", "go", "apt", "brew",
+})
 
 
 def _cmd_tag(cmd: str) -> str:
-    cleaned = re.sub(r"^\s*cd\s+\S+\s*&&\s*", "", cmd or "")
-    words = cleaned.strip().split()
-    while words and "=" in words[0]:
-        words.pop(0)
-    words = [re.sub(r"[^a-z0-9_-]+", "", w.lower()) for w in words[:2]]
-    words = [w for w in words if w]
-    return f"cmd:{'_'.join(words)[:32]}" if words else ""
+    """cmd:<binary> (plus a subcommand for known multiplexers); never includes arguments or env values."""
+    segs = _cmd_segments(redact_secrets(cmd or ""))
+    words = segs[0].split() if segs else []
+    if not words:
+        return ""
+    binary = re.sub(r"[^a-z0-9_.+-]+", "", os.path.basename(words[0]).lower())
+    if not binary:
+        return ""
+    parts = [binary]
+    if binary in _CMD_MULTIPLEXERS and len(words) > 1 and re.fullmatch(r"[a-z][a-z-]{1,15}", words[1]):
+        parts.append(words[1])
+    return f"cmd:{'_'.join(parts)[:32]}"
+
+
+_TAIL_STATE_MAX_BYTES = 800
 
 
 def _compact_tail_state(ts_dict: dict) -> dict:
-    """Keep persisted tail_state_json <= 800 bytes."""
+    """Keep persisted tail_state_json <= 800 bytes (shrinks progressively, then drops optional fields)."""
     s = dict(ts_dict)
-    s["last_asst"] = (s.get("last_asst") or "")[:180]
-    s["last_cmd"] = (s.get("last_cmd") or "")[:120]
-    s["last_outcome"] = (s.get("last_outcome") or "")[:120]
-    s["last_edited_files"] = list(s.get("last_edited_files") or [])[-5:]
-    s["err_ring"] = dict(list((s.get("err_ring") or {}).items())[-8:])
-    s["edit_thrash"] = dict(list((s.get("edit_thrash") or {}).items())[-5:])
-    s["tool_map"] = dict(list((s.get("tool_map") or {}).items())[-10:])
-    pw = s.get("pending_win")
-    if isinstance(pw, dict):
-        s["pending_win"] = {
-            "ts": pw.get("ts"),
-            "turn_idx": pw.get("turn_idx", 0),
-            "user_text": (pw.get("user_text") or "")[:120],
-            "action_text": (pw.get("action_text") or "")[:120],
-            "tags": list(pw.get("tags") or [])[:6],
-        }
-    if len(json.dumps(s)) > 800:
-        s["tool_map"] = dict(list(s["tool_map"].items())[-4:])
-        s["err_ring"] = dict(list(s["err_ring"].items())[-4:])
-        s["edit_thrash"] = dict(list(s["edit_thrash"].items())[-3:])
-        s["last_asst"] = s["last_asst"][:80]
-        s["last_cmd"] = s["last_cmd"][:80]
-        s["last_outcome"] = s["last_outcome"][:80]
-        if isinstance(s.get("pending_win"), dict):
-            s["pending_win"]["user_text"] = s["pending_win"]["user_text"][:60]
-            s["pending_win"]["action_text"] = s["pending_win"]["action_text"][:60]
-    if len(json.dumps(s)) > 800:
-        s["tool_map"] = {}
-        s["last_asst"] = s["last_asst"][:40]
+    # (string cap, last_edited_files kept, file-name cap, ring/map entries, pending_win tags, tag cap)
+    levels = [(180, 3, 60, 6, 4, 24), (100, 2, 40, 3, 3, 20), (50, 1, 30, 1, 2, 16), (20, 1, 20, 0, 1, 12), (0, 0, 0, 0, 0, 0)]
+    pw0 = s.get("pending_win")
+
+    def fits(d):
+        return len(json.dumps(d).encode("utf-8")) <= _TAIL_STATE_MAX_BYTES
+
+    for cap, nfiles, fcap, nmap, ntags, tcap in levels:
+        for k in ("last_asst", "last_cmd", "last_outcome", "last_human"):
+            s[k] = (ts_dict.get(k) or "")[:cap]
+        s["last_tool"] = (ts_dict.get("last_tool") or "")[:min(cap, 40)]
+        s["last_edited_files"] = [str(f)[-fcap:] for f in list(ts_dict.get("last_edited_files") or [])[-nfiles:]] if nfiles else []
+        s["err_run"] = dict(ts_dict.get("err_run") or {}) if nmap else {}
+        for k in ("edit_thrash", "tool_map"):
+            s[k] = dict(list((ts_dict.get(k) or {}).items())[-nmap:]) if nmap else {}
+        if isinstance(pw0, dict):
+            s["pending_win"] = {
+                "ts": pw0.get("ts"),
+                "turn_idx": pw0.get("turn_idx", 0),
+                "user_text": (pw0.get("user_text") or "")[:cap],
+                "action_text": (pw0.get("action_text") or "")[:cap],
+                "tags": [str(t)[:tcap] for t in list(pw0.get("tags") or [])[:ntags]],
+            }
+        s.pop("err_ring", None)
+        if fits(s):
+            return s
     return s
 
 
@@ -536,8 +702,12 @@ def _process_event(st: Store, cfg: dict, ctx: dict, ts_state: dict, ev: dict) ->
 
     added = 0
     if kind == "meta":
-        if ev.get("cwd"):
-            ctx["project"] = Path(ev["cwd"]).name or ctx["project"]
+        if ev.get("cwd") and not ts_state.get("proj_cwd"):
+            # Project is fixed once per session from the first cwd; later cd's must not flip it.
+            name = _project_from_cwd(ev["cwd"])
+            if name:
+                ctx["project"] = name
+                ts_state["proj_cwd"] = True
         if ev.get("model"):
             ctx["model"] = ev["model"]
         return 0
@@ -546,7 +716,7 @@ def _process_event(st: Store, cfg: dict, ctx: dict, ts_state: dict, ev: dict) ->
         ctx["model"] = ev["model"]
 
     if kind == "assistant_text":
-        ts_state["last_asst"] = (ev["text"] or "").strip()[:180]
+        ts_state["last_asst"] = redact_secrets((ev["text"] or "").strip())[:180]
         return 0
 
     if kind == "task_complete":
@@ -563,10 +733,11 @@ def _process_event(st: Store, cfg: dict, ctx: dict, ts_state: dict, ev: dict) ->
                 ts_state["had_recent_edit"] = False
 
         text = ev.get("text") or ""
-        ts_state["last_human"] = text[:180]
+        ts_state["last_human"] = redact_secrets(text)[:180]
         for sk in ev.get("skills", []):
             _add_skill(ctx, sk)
-        for m in _SLASH_SKILL_RE.finditer(text):
+        m = _SLASH_SKILL_RE.match(text)
+        if m:
             _add_skill(ctx, m.group(1))
 
         extra_tags = []
@@ -581,7 +752,7 @@ def _process_event(st: Store, cfg: dict, ctx: dict, ts_state: dict, ev: dict) ->
                 extra_tags.append(f"ext:{suf}")
 
         text_for_cls = _PASTED_CONTENT_RE.sub(" ", text)
-        masked = _BENIGN_PHRASE_RE.sub(" ", text_for_cls)
+        masked = _WRONG_INQUIRY_RE.sub(" ", _BENIGN_PHRASE_RE.sub(" ", text_for_cls))
         if _USER_CORRECTION_RE.search(masked):
             ts_state["had_friction_since_win"] = True
             ts_state["pending_win"] = None
@@ -604,7 +775,7 @@ def _process_event(st: Store, cfg: dict, ctx: dict, ts_state: dict, ev: dict) ->
             ts_state["pending_win"] = {
                 "ts": ev_ts or ctx.get("last_ts") or time.time(),
                 "turn_idx": ts_state["turn_idx"],
-                "user_text": text[:120],
+                "user_text": redact_secrets(text)[:120],
                 "action_text": (ts_state.get("last_asst") or "")[:120],
                 "tags": tags,
             }
@@ -617,16 +788,16 @@ def _process_event(st: Store, cfg: dict, ctx: dict, ts_state: dict, ev: dict) ->
         ctx["tool_calls"] += 1
         name = ev.get("name") or ""
         inp = ev.get("input") or {}
-        cmd = inp.get("command") or inp.get("cmd") or ""
-        fp = inp.get("file_path") or inp.get("path") or ""
+        cmd = _cmd_str(inp.get("command") or inp.get("cmd"))
+        fp = redact_secrets(_to_str(inp.get("file_path") or inp.get("path")))
         ts_state["last_tool"] = name
         if cmd:
-            ts_state["last_cmd"] = cmd[:120]
-        ts_state["last_asst"] = f"{name}({cmd or fp})"[:180]
+            ts_state["last_cmd"] = redact_secrets(cmd)[:120]
+        ts_state["last_asst"] = redact_secrets(f"{name}({cmd or fp})")[:180]
 
         if ev.get("id"):
             tmap = ts_state.setdefault("tool_map", {})
-            tmap[ev["id"]] = {"tool": name, "cmd": cmd[:80], "file": fp[:80]}
+            tmap[ev["id"]] = {"tool": name, "cmd": redact_secrets(cmd)[:80], "file": fp[:80]}
 
         if name in ("Skill", "skill_load"):
             _add_skill(ctx, inp.get("skill") or inp.get("name") or inp.get("skill_name") or "")
@@ -667,7 +838,7 @@ def _process_event(st: Store, cfg: dict, ctx: dict, ts_state: dict, ev: dict) ->
                 ts_state["had_friction_since_win"] = True
 
         if name == "Bash" and cmd:
-            if _GIT_REVERT_RE.search(cmd) and (
+            if _is_git_revert(cmd) and (
                 ts_state.get("had_recent_edit")
                 or re.search(r"\b(?:revert|undo)\b", ts_state.get("last_human", ""), re.I)
             ):
@@ -709,8 +880,8 @@ def _process_event(st: Store, cfg: dict, ctx: dict, ts_state: dict, ev: dict) ->
                     extra_tags=rtags,
                 ):
                     added += 1
-            elif ts_state.get("pending_win") and _WIN_SHIP_CMD_RE.search(cmd):
-                added += _flush_pending_win(st, cfg, ctx, ts_state, followup=f"Bash: {cmd[:100]}")
+            elif ts_state.get("pending_win") and _is_ship_cmd(cmd):
+                added += _flush_pending_win(st, cfg, ctx, ts_state, followup=f"Bash: {redact_secrets(cmd)[:100]}")
         return added
 
     if kind == "tool_result":
@@ -718,10 +889,13 @@ def _process_event(st: Store, cfg: dict, ctx: dict, ts_state: dict, ev: dict) ->
         tinfo = tmap.get(ev.get("tool_use_id") or "", {})
         tool_name = tinfo.get("tool") or ts_state.get("last_tool") or "Tool"
         cmd = tinfo.get("cmd") or ts_state.get("last_cmd") or ""
-        text = ev.get("text") or ""
-        ts_state["last_outcome"] = text.strip()[:120]
+        text = ev.get("text") if isinstance(ev.get("text"), str) else ""
+        red_text = redact_secrets(text.strip())  # redact BEFORE any truncation so a cut never splits a secret
+        ts_state["last_outcome"] = red_text[:120]
 
-        if _USER_INTERRUPT_RE.search(text):
+        # Interrupt/rejection notices lead the tool result; only look at its head so file contents
+        # or command output that merely mention the phrase are not counted as user interrupts.
+        if _USER_INTERRUPT_RE.search(text[:200]):
             ctx["tool_errors"] += 1
             ts_state["had_friction_since_win"] = True
             ts_state["pending_win"] = None
@@ -734,20 +908,24 @@ def _process_event(st: Store, cfg: dict, ctx: dict, ts_state: dict, ev: dict) ->
                 confidence=0.95,
                 turn_idx=ts_state.get("turn_idx", 0),
                 action=f"{tool_name}: {cmd}".strip(": "),
-                outcome=text.strip()[:160],
+                outcome=red_text[:160],
                 user_text=ts_state.get("last_human", ""),
                 extra_tags=[f"tool:{tool_name}", _cmd_tag(cmd)],
             ):
                 added += 1
             return added
 
-        if ev.get("is_error"):
+        if not ev.get("is_error"):
+            ts_state.pop("err_run", None)  # a success ends any run of consecutive failures
+        else:
             ctx["tool_errors"] += 1
             sig = _err_sig(text)
-            ring = ts_state.setdefault("err_ring", {})
-            key = f"{tool_name}:{sig}"
-            ring[key] = ring.get(key, 0) + 1
-            if ring[key] == 3:
+            ctag = _cmd_tag(cmd)
+            key = hashlib.sha1(f"{tool_name}|{ctag}|{sig}".encode("utf-8")).hexdigest()[:10]
+            run = ts_state.get("err_run") or {}
+            n = run.get("n", 0) + 1 if run.get("key") == key else 1
+            ts_state["err_run"] = {"key": key, "n": n}
+            if n == 3:
                 ts_state["had_friction_since_win"] = True
                 if _emit_signal(
                     st, cfg, ctx,
@@ -758,12 +936,12 @@ def _process_event(st: Store, cfg: dict, ctx: dict, ts_state: dict, ev: dict) ->
                     confidence=0.85,
                     turn_idx=ts_state.get("turn_idx", 0),
                     action=f"{tool_name}: {cmd}".strip(": "),
-                    outcome=text.strip()[:160],
+                    outcome=red_text[:160],
                     user_text=ts_state.get("last_human", ""),
-                    extra_tags=[f"tool:{tool_name}", f"err:{sig}", _cmd_tag(cmd)],
+                    extra_tags=[f"tool:{tool_name}", f"err:{sig}", ctag],
                 ):
                     added += 1
-                ring[key] = 0
+                ts_state["err_run"] = {"key": key, "n": 0}
 
             edited = ts_state.get("last_edited_files") or []
             if ts_state.get("had_recent_edit") and edited:
@@ -782,7 +960,7 @@ def _process_event(st: Store, cfg: dict, ctx: dict, ts_state: dict, ev: dict) ->
                         confidence=0.85,
                         turn_idx=ts_state.get("turn_idx", 0),
                         action=f"Edit {fp}",
-                        outcome=text.strip()[:160],
+                        outcome=red_text[:160],
                         user_text=ts_state.get("last_human", ""),
                         extra_tags=[f"tool:{tool_name}", f"err:{sig}"],
                     ):
@@ -795,12 +973,27 @@ def _process_event(st: Store, cfg: dict, ctx: dict, ts_state: dict, ev: dict) ->
 
 # ---- Notices & Sync ----
 
-def check_notices(cfg: dict, st: Store) -> list[str]:
-    """Check degraded patches and whether a periodic/cluster-driven audit is due (fail-open)."""
+_READ_CHUNK_BYTES = 1 << 20
+_MAX_LINE_BYTES = 32 << 20
+_HEAD_HASH_BYTES = 4096
+_SESSION_IDLE_SECONDS = 600  # pending approval is flushed as a WIN only once the session has been quiet this long
+_QUIET_BUDGET_SECONDS = 3.5  # SessionEnd hook has a 5s timeout; leave headroom, resume next run
+_QUIET_BUDGET_BYTES = 128 << 20
+
+
+def check_notices(cfg: dict, st: Store, cheap: bool = False) -> list[str]:
+    """Check degraded patches and whether a periodic/cluster-driven audit is due (fail-open).
+
+    cheap=True (hook path) only reads stored patch verdicts; it never re-evaluates (no clustering/git).
+    """
     notices = []
     try:
-        from . import audit
-        for p in audit.check_degraded_patches(cfg, st):
+        if cheap:
+            degraded = [r for r in st.patch_evals() if r.get("verdict") == "DEGRADED"]
+        else:
+            from . import audit
+            degraded = audit.check_degraded_patches(cfg, st)
+        for p in degraded:
             slug = p["slug"] if isinstance(p, dict) else str(p)
             notices.append(f"Alert: patch '{slug}' DEGRADED (run: wsl-t3 rollback {slug})")
     except Exception:
@@ -824,14 +1017,180 @@ def check_notices(cfg: dict, st: Store) -> list[str]:
     return notices
 
 
+def _head_hash(path_str: str, n: int) -> str | None:
+    """sha256 of the first n bytes (the part of the file already consumed); None if unreadable."""
+    try:
+        with open(path_str, "rb") as f:
+            return hashlib.sha256(f.read(n)).hexdigest()[:16]
+    except OSError:
+        return None
+
+
+def _is_idle(cfg: dict, ctx: dict, mtime: float) -> bool:
+    idle_s = cfg.get("telemetry", {}).get("session_idle_seconds", _SESSION_IDLE_SECONDS)
+    ref = ctx.get("last_ts") or mtime  # last record time tracks activity; mtime if records lack timestamps
+    return time.time() - ref >= idle_s
+
+
+def _sync_file(st: Store, cfg: dict, parser, path_str: str, host: str, base_dir: Path, st_info, cur,
+               deadline: float | None, byte_cap: int | None, counters: dict) -> bool:
+    """Tail one file. Returns True when the budget ran out before the file was fully consumed."""
+    p = Path(path_str)
+    head = (cur or {}).get("tail_state", {}).get("head") if cur else None
+    rotated = (
+        cur is None
+        or cur.get("inode") != st_info.st_ino
+        or st_info.st_size < (cur.get("byte_offset") or 0)
+        or (isinstance(head, list) and len(head) == 2 and head[0] and _head_hash(path_str, head[0]) != head[1])
+    )
+    if rotated:
+        offset = 0
+        ts_state = {}
+        ctx = {
+            "path": path_str, "host": host, "project": _guess_project(p, base_dir, host), "model": None,
+            "turn_count": 0, "tool_calls": 0, "tool_errors": 0, "skills": [],
+            "first_ts": None, "last_ts": None, "turns_added": 0,
+        }
+    else:
+        offset = cur.get("byte_offset") or 0
+        ts_state = dict(cur.get("tail_state") or {})
+        ctx = {
+            "path": path_str, "host": host,
+            "project": cur.get("project") or _guess_project(p, base_dir, host),
+            "model": cur.get("model"),
+            "turn_count": cur.get("turn_count") or 0,
+            "tool_calls": cur.get("tool_calls") or 0,
+            "tool_errors": cur.get("tool_errors") or 0,
+            "skills": list(cur.get("skills") or []),
+            "first_ts": cur.get("first_ts"), "last_ts": cur.get("last_ts"), "turns_added": 0,
+        }
+
+    new_offset = offset
+    truncated = False
+    had_incomplete_tail = False
+    skipping = False  # inside an over-long line being discarded
+    buf = b""
+
+    def over_budget() -> bool:
+        return (deadline is not None and time.monotonic() >= deadline) or (
+            byte_cap is not None and counters["bytes_read"] >= byte_cap
+        )
+
+    try:
+        f = open(path_str, "rb")
+    except OSError:
+        return False
+    with f:
+        f.seek(offset)
+        while not truncated:
+            if over_budget():
+                truncated = True
+                break
+            chunk = f.read(_READ_CHUNK_BYTES)
+            if not chunk:
+                break
+            counters["bytes_read"] += len(chunk)
+            if skipping:
+                i = chunk.find(b"\n")
+                if i < 0:
+                    new_offset += len(chunk)
+                    continue
+                new_offset += i + 1
+                chunk = chunk[i + 1:]
+                skipping = False
+            parts = (buf + chunk).split(b"\n")
+            buf = parts.pop()  # no trailing newline yet: incomplete until a later run completes it
+            for raw_line in parts:
+                line_len = len(raw_line) + 1
+                if over_budget():
+                    truncated = True
+                    break
+                decoded = raw_line.decode("utf-8", errors="replace").strip()
+                new_offset += line_len
+                if not decoded:
+                    continue
+                try:
+                    rec = json.loads(decoded)
+                except ValueError:
+                    counters["records_skipped"] += 1  # complete-but-invalid line: skip, never retry
+                    continue
+                try:
+                    for ev in parser(rec):
+                        counters["signals_added"] += _process_event(st, cfg, ctx, ts_state, ev)
+                except Exception:
+                    counters["records_skipped"] += 1
+            if truncated:
+                break
+            if len(buf) > _MAX_LINE_BYTES:
+                new_offset += len(buf)
+                buf = b""
+                skipping = True
+                counters["records_skipped"] += 1
+        else:
+            pass
+    if not truncated:
+        had_incomplete_tail = bool(buf)
+
+    if (
+        not truncated and not had_incomplete_tail and ts_state.get("pending_win")
+        and _is_idle(cfg, ctx, st_info.st_mtime)
+    ):
+        counters["signals_added"] += _flush_pending_win(st, cfg, ctx, ts_state, followup="session_eof")
+
+    hlen = min(_HEAD_HASH_BYTES, new_offset)
+    hh = _head_hash(path_str, hlen) if hlen else None
+    if hh:
+        ts_state["head"] = [hlen, hh]
+    else:
+        ts_state.pop("head", None)
+
+    counters["files_read"] += 1
+    counters["turns_added"] += ctx["turns_added"]
+    st.put_cursor(
+        {
+            "path": path_str,
+            "host": host,
+            "project": ctx["project"],
+            "model": ctx["model"],
+            "inode": st_info.st_ino,
+            # a budget-truncated run records the consumed size so the next run does not skip the file
+            "file_size": new_offset if truncated else st_info.st_size,
+            "byte_offset": new_offset,
+            "mtime": st_info.st_mtime,
+            "turn_count": ctx["turn_count"],
+            "tool_calls": ctx["tool_calls"],
+            "tool_errors": ctx["tool_errors"],
+            "skills": ctx["skills"],
+            "tail_state": _compact_tail_state(ts_state),
+            "first_ts": ctx["first_ts"],
+            "last_ts": ctx["last_ts"],
+            "updated_ts": time.time(),
+        },
+        commit=False,
+    )
+    st.commit()
+    return truncated
+
+
 def sync(cfg: dict, quiet: bool = False) -> dict:
-    """Incrementally tail configured session JSONL sources, classify signals, update SQLite cursors."""
+    """Incrementally tail configured session JSONL sources, classify signals, update SQLite cursors.
+
+    Bad records/files are skipped and counted (never stall the cursor). With quiet=True (SessionEnd
+    hook) a time/bytes budget bounds the run; unfinished files resume on the next call.
+    """
     t0 = time.monotonic()
     st = Store(cfg)
     tcfg = cfg.get("telemetry", {})
-    files_seen = files_read = files_skipped = bytes_read = signals_added = turns_added = 0
+    budget_s = tcfg.get("sync_budget_seconds", _QUIET_BUDGET_SECONDS if quiet else None)
+    budget_bytes = tcfg.get("sync_budget_bytes", _QUIET_BUDGET_BYTES if quiet else None)
+    deadline = t0 + budget_s if budget_s else None
+    counters = {"bytes_read": 0, "signals_added": 0, "turns_added": 0, "files_read": 0, "records_skipped": 0}
+    files_seen = files_skipped = files_failed = 0
+    out_of_budget = False
 
     for src in tcfg.get("sources", []):
+        if out_of_budget:
+            break
         host = src.get("host", "claude")
         parser = PARSERS.get(host)
         if not parser:
@@ -841,137 +1200,56 @@ def sync(cfg: dict, quiet: bool = False) -> dict:
         paths = sorted(glob.glob(os.path.expanduser(pat), recursive=True))
 
         for path_str in paths:
-            p = Path(path_str)
-            if not p.is_file() or _excluded(p, base_dir, host, cfg):
-                continue
-            files_seen += 1
-            try:
-                st_info = os.stat(path_str)
-            except OSError:
-                continue
-
-            cur = st.cursor(path_str)
-            if (
-                cur is not None
-                and cur.get("inode") == st_info.st_ino
-                and cur.get("file_size") == st_info.st_size
-                and cur.get("mtime") == st_info.st_mtime
+            if (deadline is not None and time.monotonic() >= deadline) or (
+                budget_bytes is not None and counters["bytes_read"] >= budget_bytes
             ):
-                files_skipped += 1
-                continue
-
-            rotated = (
-                cur is None
-                or cur.get("inode") != st_info.st_ino
-                or st_info.st_size < (cur.get("byte_offset") or 0)
-            )
-            if rotated:
-                offset = 0
-                ts_state = {}
-                ctx = {
-                    "path": path_str,
-                    "host": host,
-                    "project": _guess_project(p, base_dir, host),
-                    "model": None,
-                    "turn_count": 0,
-                    "tool_calls": 0,
-                    "tool_errors": 0,
-                    "skills": [],
-                    "first_ts": None,
-                    "last_ts": None,
-                    "turns_added": 0,
-                }
-            else:
-                offset = cur.get("byte_offset") or 0
-                ts_state = dict(cur.get("tail_state") or {})
-                ctx = {
-                    "path": path_str,
-                    "host": host,
-                    "project": cur.get("project") or _guess_project(p, base_dir, host),
-                    "model": cur.get("model"),
-                    "turn_count": cur.get("turn_count") or 0,
-                    "tool_calls": cur.get("tool_calls") or 0,
-                    "tool_errors": cur.get("tool_errors") or 0,
-                    "skills": list(cur.get("skills") or []),
-                    "first_ts": cur.get("first_ts"),
-                    "last_ts": cur.get("last_ts"),
-                    "turns_added": 0,
-                }
-
+                out_of_budget = True
+                break
             try:
-                with open(path_str, "rb") as f:
-                    f.seek(offset)
-                    raw = f.read()
-            except OSError:
-                continue
-
-            files_read += 1
-            bytes_read += len(raw)
-
-            lines = raw.splitlines(keepends=True)
-            had_incomplete_tail = bool(lines and not lines[-1].endswith(b"\n"))
-            complete_lines = lines[:-1] if had_incomplete_tail else lines
-
-            new_offset = offset
-            records = []
-            for idx, raw_line in enumerate(complete_lines):
-                decoded = raw_line.decode("utf-8", errors="replace").strip()
-                if not decoded:
-                    new_offset += len(raw_line)
+                p = Path(path_str)
+                if not p.is_file() or _excluded(p, base_dir, host, cfg):
                     continue
+                files_seen += 1
+                st_info = os.stat(path_str)
+                cur = st.cursor(path_str)
+                if (
+                    cur is not None
+                    and cur.get("inode") == st_info.st_ino
+                    and cur.get("file_size") == st_info.st_size
+                    and cur.get("mtime") == st_info.st_mtime
+                    and not (
+                        (cur.get("tail_state") or {}).get("pending_win")
+                        and _is_idle(cfg, {"last_ts": cur.get("last_ts")}, st_info.st_mtime)
+                    )
+                ):
+                    files_skipped += 1
+                    continue
+                if _sync_file(st, cfg, parser, path_str, host, base_dir, st_info, cur,
+                              deadline, budget_bytes, counters):
+                    out_of_budget = True
+                    break
+            except Exception:
+                files_failed += 1
                 try:
-                    rec = json.loads(decoded)
-                    records.append(rec)
-                    new_offset += len(raw_line)
-                except json.JSONDecodeError:
-                    if idx == len(complete_lines) - 1:
-                        had_incomplete_tail = True
-                        break
-                    new_offset += len(raw_line)
-
-            for rec in records:
-                for ev in parser(rec):
-                    signals_added += _process_event(st, cfg, ctx, ts_state, ev)
-
-            if not had_incomplete_tail and ts_state.get("pending_win"):
-                signals_added += _flush_pending_win(st, cfg, ctx, ts_state, followup="session_eof")
-
-            turns_added += ctx["turns_added"]
-            st.put_cursor(
-                {
-                    "path": path_str,
-                    "host": host,
-                    "project": ctx["project"],
-                    "model": ctx["model"],
-                    "inode": st_info.st_ino,
-                    "file_size": st_info.st_size,
-                    "byte_offset": new_offset,
-                    "mtime": st_info.st_mtime,
-                    "turn_count": ctx["turn_count"],
-                    "tool_calls": ctx["tool_calls"],
-                    "tool_errors": ctx["tool_errors"],
-                    "skills": ctx["skills"],
-                    "tail_state": _compact_tail_state(ts_state),
-                    "first_ts": ctx["first_ts"],
-                    "last_ts": ctx["last_ts"],
-                    "updated_ts": time.time(),
-                },
-                commit=False,
-            )
-            st.commit()
+                    st.db.rollback()
+                except Exception:
+                    pass
 
     st.commit()
-    notices = check_notices(cfg, st)
+    notices = check_notices(cfg, st, cheap=True)
     if quiet and notices:
-        print(notices[0])
+        print(notices[0], file=sys.stderr)  # stdout stays clean for JSON-emitting commands
 
     return {
         "files_seen": files_seen,
-        "files_read": files_read,
+        "files_read": counters["files_read"],
         "files_skipped": files_skipped,
-        "bytes_read": bytes_read,
-        "signals_added": signals_added,
-        "turns_added": turns_added,
+        "files_failed": files_failed,
+        "records_skipped": counters["records_skipped"],
+        "budget_exhausted": out_of_budget,
+        "bytes_read": counters["bytes_read"],
+        "signals_added": counters["signals_added"],
+        "turns_added": counters["turns_added"],
         "elapsed_ms": round((time.monotonic() - t0) * 1000.0, 2),
         "notices": notices,
         "llm_tokens": 0,
@@ -1019,10 +1297,26 @@ def _compute_bucket_stats(cursors: list[dict], signals: list[dict]) -> dict:
     }
 
 
+def _prorate_cursors(cursors: list[dict], since: float) -> list[dict]:
+    """Copies of cursors where sessions straddling `since` keep only their post-since share of counts
+    (turn_count/tool_calls/tool_errors are cumulative), matching audit._turns_since."""
+    out = []
+    for c in cursors:
+        first, last = c.get("first_ts"), c.get("last_ts")
+        if since > 0 and first is not None and last is not None and first < since:
+            span = last - first
+            frac = max(0.0, last - since) / span if span > 0 else 0.0
+            c = dict(c)
+            for k in ("turn_count", "tool_calls", "tool_errors"):
+                c[k] = round(int(c.get(k) or 0) * frac)
+        out.append(c)
+    return out
+
+
 def health_summary(cfg: dict, st: Store, days: int = 7, since_ts: float | None = None) -> dict:
     """Compute overall, per-project, per-host, and skill ROI health metrics."""
     since = since_ts if since_ts is not None else (0.0 if days <= 0 else time.time() - days * 86400)
-    cursors = st.cursors(since_ts=since)
+    cursors = _prorate_cursors(st.cursors(since_ts=since), since)
     signals = st.signals(since_ts=since)
 
     overall = _compute_bucket_stats(cursors, signals)

@@ -53,7 +53,7 @@ Commands: `wsl-t3 log sync [--quiet]`, `wsl-t3 log status [--days 7]`
   - Add a fail-open `SessionEnd` hook in `harness/hooks/` invoking `.venv/bin/python` directly (`timeout: 5`) to run `log sync --quiet` without `uv run` startup tax.
   - Fix `scripts/merge_hook.py` to initialize `{}` when `settings.json` does not exist yet.
   - Integrate `harness/hooks/*.json` into `harness.py` (`install`/`status`/`sync`) so `wsl-t3 install` and `wsl-t3 sync` idempotently register both the telemetry hook and any future applied hook proposals.
-  - Print a 1-line notice only when an audit is due (`>= 7` days since last audit or `>= 3` new `candidate` clusters) **or** a merged patch in `patch_evals` has flipped to `DEGRADED`.
+  - Compute a 1-line notice only when an audit is due (`>= 7` days since last audit or `>= 3` new `candidate` clusters) **or** a merged patch in `patch_evals` has flipped to `DEGRADED`. Note: Claude Code does not display SessionEnd hook stdout, so the notice is not shown at session end; it surfaces via `wsl-t3 log status` / `wsl-t3 log sync` (non-quiet) and `wsl-t3 doctor`. A visible surface (e.g. SessionStart) is future work.
 
 ### 3. Tier 2 — Local Embeddings & Clustering (`src/wsl_t3/cluster.py`)
 Command: `wsl-t3 log cluster [--embedder auto|fastembed|tfidf]`

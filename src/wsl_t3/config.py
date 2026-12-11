@@ -11,7 +11,7 @@ _TELEMETRY_DEFAULTS = {
         {"host": "claude", "glob": "~/.claude/projects/**/*.jsonl"},
         {"host": "codex", "glob": "~/.codex/sessions/**/*.jsonl"},
     ],
-    "exclude_globs": ["*-tmp-*", "*scratch*", "*subagents*", "*verification*"],
+    "exclude_globs": ["/tmp/*", "*-tmp-*", "*scratch*", "*subagents*", "*verification*"],
     "respect_project_exclude": True,
     "embedder": "auto",
     "fastembed_model": "BAAI/bge-small-en-v1.5",
@@ -38,11 +38,22 @@ def _set_source_glob(sources, host, glob_pat):
 
 
 def _apply_telemetry_defaults_and_env(cfg):
-    t = cfg.setdefault("telemetry", {})
+    t = cfg.get("telemetry")
+    if t is None:  # bare `telemetry:` in YAML
+        t = cfg["telemetry"] = {}
+    if not isinstance(t, dict):
+        raise SystemExit("config.yaml: 'telemetry' must be a mapping")
     for k, v in _TELEMETRY_DEFAULTS.items():
-        t.setdefault(k, copy.deepcopy(v))
+        if t.get(k) is None:
+            t[k] = copy.deepcopy(v)
     if os.environ.get("WSL_T3_TELEMETRY_SOURCES_JSON"):
-        t["sources"] = json.loads(os.environ["WSL_T3_TELEMETRY_SOURCES_JSON"])
+        try:
+            sources = json.loads(os.environ["WSL_T3_TELEMETRY_SOURCES_JSON"])
+        except ValueError as e:
+            raise SystemExit(f"WSL_T3_TELEMETRY_SOURCES_JSON is not valid JSON: {e}")
+        if not isinstance(sources, list) or not all(isinstance(s, dict) for s in sources):
+            raise SystemExit("WSL_T3_TELEMETRY_SOURCES_JSON must be a JSON list of {host, glob} objects")
+        t["sources"] = sources
     if os.environ.get("WSL_T3_TELEMETRY_CLAUDE_GLOB"):
         _set_source_glob(t["sources"], "claude", os.environ["WSL_T3_TELEMETRY_CLAUDE_GLOB"])
     if os.environ.get("WSL_T3_TELEMETRY_CODEX_GLOB"):

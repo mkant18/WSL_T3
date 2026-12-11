@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -x \"{root}/.venv/bin/python\" ] && \"{root}/.venv/bin/python\" -m wsl_t3.cli log sync --quiet || true",
+            "command": "[ -x \"{root}/.venv/bin/python\" ] && \"{root}/.venv/bin/python\" -I -m wsl_t3.cli log sync --quiet || true",
             "timeout": 5
           }
         ]

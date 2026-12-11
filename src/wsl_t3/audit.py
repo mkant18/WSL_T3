@@ -1,15 +1,41 @@
 """Tier 3 weekly harness audit: prepare <=4k-token packet, validate/stage proposals, evaluate merged patches."""
 import datetime
 import json
+import logging
 import re
+import shutil
 import time
 
 from . import judge, manifest, notion, stage, tokens
 from .store import Store
 
+log = logging.getLogger(__name__)
+
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 LEVERS = ("hook", "skill", "instruction")
 ESCALATION = {"instruction": "skill", "skill": "hook", "hook": "hook"}
+_LEVER_RANK = {"instruction": 0, "skill": 1, "hook": 2}
+_BAD_VERDICTS = ("DEGRADED", "ROLLED_BACK")
+HOOK_EVENTS = frozenset({
+    "PreToolUse", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "Stop", "SubagentStop",
+    "SessionStart", "SessionEnd", "PreCompact", "Notification",
+})
+# Hook commands come from an LLM that read untrusted transcript text: refuse anything that can exfiltrate,
+# fetch/execute remote code, obfuscate, or touch paths outside the repo.
+_DANGEROUS_CMD = [
+    re.compile(p, re.I) for p in (
+        r"\b(?:curl|wget|nc|ncat|netcat|socat|telnet|ssh|scp|sftp|ftp|rsync)\b",
+        r"https?://|ftp://",
+        r"\|\s*(?:sudo\s+)?(?:ba|z|da|k|c|fi)?sh\b",
+        r"\bbase64\b|\beval\b|\bsource\b|\bexec\b",
+        r"\b(?:ba|z|da|k)?sh\s+-c\b|\b(?:python3?|perl|ruby|node|php)\s+-[ce]\b",
+        r"\brm\s+-|\bsudo\b|\bchmod\b|\bchown\b|\bmkfs\b|\bdd\s+if=",
+        r"\$\(|`|<\(",
+        r">>?\s*(?:/|~|\$HOME|\.\./)",
+        r"\.\./|(?:^|[\s=:'\"])~|\$HOME\b",
+        r"(?:^|[\s=:'\"])/(?:etc|usr|bin|sbin|root|home|var|mnt|dev|proc|sys|tmp|opt)\b",
+    )
+]
 
 AUDIT_SYSTEM = (
     "You audit an AI-agent harness from weekly telemetry and propose surgical fixes. "
@@ -75,8 +101,16 @@ def _fmt_anchors(anchors: list[dict], max_anchors: int) -> str:
 
 
 def _fmt_history(history: list[dict], max_items: int = 12) -> str:
+    # Failed patches first (they drive escalation); always keep room for some dismissals.
+    evals = sorted(
+        (h for h in history if h["type"] == "patch_eval"),
+        key=lambda h: h.get("verdict") not in _BAD_VERDICTS,
+    )
+    dism = [h for h in history if h["type"] != "patch_eval"]
+    n_e = min(len(evals), max_items - min(len(dism), 4))
+    n_d = min(len(dism), max_items - n_e)
     rows = []
-    for h in history[:max_items]:
+    for h in evals[:n_e] + dism[:n_d]:
         if h["type"] == "patch_eval":
             rows.append(
                 f"eval {h['slug']} fp={str(h.get('fingerprint') or '')[:10]} "
@@ -90,6 +124,18 @@ def _fmt_history(history: list[dict], max_items: int = 12) -> str:
     return "\n".join(rows) or "(none)"
 
 
+def _candidate_clusters(st, evals: list[dict]) -> list[dict]:
+    """Open FRICTION candidates, plus 'open' clusters whose patch was rolled back / degraded (re-proposable)."""
+    bad = [e for e in evals if e.get("verdict") in _BAD_VERDICTS]
+    bad_fps = {e["fingerprint"] for e in bad if e.get("fingerprint")}
+    bad_ids = {e["cluster_id"] for e in bad if e.get("cluster_id") is not None}
+    rows = st.clusters(polarity="FRICTION", status="candidate") + [
+        c for c in st.clusters(polarity="FRICTION", status="open")
+        if c["fingerprint"] in bad_fps or c["id"] in bad_ids
+    ]
+    return sorted(rows, key=lambda c: (-float(c.get("impact_score") or 0.0), int(c.get("id") or 0)))
+
+
 def prepare(cfg, days=7, embedder=None, run_sync=True) -> dict:
     from . import cluster, telemetry
 
@@ -100,15 +146,12 @@ def prepare(cfg, days=7, embedder=None, run_sync=True) -> dict:
 
     man, _ = manifest.ensure(cfg)
     health = telemetry.health_summary(cfg, st, days=days)
-    cands = sorted(
-        st.clusters(polarity="FRICTION", status="candidate"),
-        key=lambda c: (-float(c.get("impact_score") or 0.0), int(c.get("id") or 0)),
-    )
+    evals = st.patch_evals()
+    cands = _candidate_clusters(st, evals)
     anchors = sorted(
         st.clusters(polarity="WIN", status="anchor"),
         key=lambda a: (-int(a.get("session_count") or 0), -float(a.get("impact_score") or 0.0)),
     )
-    evals = st.patch_evals()
     dismissed = st.clusters(status="dismissed")
     patch_history = [
         {
@@ -135,7 +178,7 @@ def prepare(cfg, days=7, embedder=None, run_sync=True) -> dict:
     limit = min(4000, int(cfg["telemetry"].get("audit_max_input_tokens", 4000)))
     sys_t = tokens.count(AUDIT_SYSTEM)
     health_blk = _fmt_health(health)
-    hist_blk = _fmt_history(patch_history)
+    hist_blk = tokens.trim(_fmt_history(patch_history), 500)  # reserved budget; candidates shrink instead
 
     def _build(man_cap, max_cands, max_ex, ex_chars, max_anc):
         m_txt = tokens.trim(man, man_cap)
@@ -144,9 +187,9 @@ def prepare(cfg, days=7, embedder=None, run_sync=True) -> dict:
         u = (
             f"MANIFEST\n{m_txt}\n\n"
             f"HEALTH & SKILL ROI\n{health_blk}\n\n"
+            f"PATCH HISTORY\n{hist_blk}\n\n"
             f"FRICTION CANDIDATES\n{c_txt}\n\n"
-            f"WIN ANCHORS\n{a_txt}\n\n"
-            f"PATCH HISTORY\n{hist_blk}"
+            f"WIN ANCHORS\n{a_txt}"
         )
         return u, m_txt, c_txt, a_txt
 
@@ -226,18 +269,30 @@ def _parse_proposals(raw) -> list:
         return []
     if isinstance(raw, list):
         return raw
+    if isinstance(raw, dict):
+        return [raw]
     if not isinstance(raw, str):
         raise ValueError("proposals must be a JSON array or list")
     txt = raw.strip()
     if not txt:
         return []
-    fence = re.search(r"```(?:json)?\s*(.*?)```", txt, re.S)
-    if fence:
-        txt = fence.group(1).strip()
-    m = re.search(r"\[.*\]", txt, re.S)
-    if m:
-        txt = m.group(0)
-    data = json.loads(txt)
+    try:
+        data = json.loads(txt)
+    except json.JSONDecodeError:
+        data = None
+        dec = json.JSONDecoder()
+        for m in re.finditer(r"[\[{]", txt):
+            try:
+                obj, _ = dec.raw_decode(txt, m.start())
+            except json.JSONDecodeError:
+                continue
+            if isinstance(obj, dict) or (isinstance(obj, list) and any(isinstance(x, dict) for x in obj)):
+                data = obj
+                break
+        if data is None:
+            raise ValueError("proposals: no valid JSON array/object found in input")
+    if isinstance(data, dict):
+        data = [data]
     if not isinstance(data, list):
         raise ValueError("proposals JSON must be an array")
     return data
@@ -250,7 +305,31 @@ def _sanitize_slug(raw_slug: str) -> str:
     return s[:50].strip("-")
 
 
-def _validate_artifact(lever: str, art, prop: dict) -> tuple[str, str]:
+def _check_hook_artifact(art: dict) -> None:
+    if set(art) != {"hooks"}:
+        raise ValueError("hook artifact may only contain the top-level key 'hooks'")
+    for event, groups in art["hooks"].items():
+        if event not in HOOK_EVENTS:
+            raise ValueError(f"hook event {event!r} not allowed (allowed: {', '.join(sorted(HOOK_EVENTS))})")
+        if not isinstance(groups, list) or not groups:
+            raise ValueError(f"hooks.{event} must be a non-empty list")
+        for g in groups:
+            if not isinstance(g, dict) or not isinstance(g.get("hooks"), list) or not g["hooks"]:
+                raise ValueError(f"hooks.{event} entries need a non-empty 'hooks' list")
+            if "matcher" in g and not isinstance(g["matcher"], str):
+                raise ValueError("hook matcher must be a string")
+            for h in g["hooks"]:
+                cmd = h.get("command") if isinstance(h, dict) else None
+                if not isinstance(h, dict) or h.get("type") != "command" or not isinstance(cmd, str) or not cmd.strip():
+                    raise ValueError("each hook must be {type: 'command', command: <non-empty string>}")
+                if len(cmd) > 500:
+                    raise ValueError("hook command longer than 500 chars")
+                for pat in _DANGEROUS_CMD:
+                    if pat.search(cmd):
+                        raise ValueError(f"hook command rejected as unsafe (matches {pat.pattern!r})")
+
+
+def _validate_artifact(lever: str, art, prop: dict, slug: str | None = None) -> tuple[str, str]:
     if lever == "hook":
         if isinstance(art, str):
             try:
@@ -259,6 +338,7 @@ def _validate_artifact(lever: str, art, prop: dict) -> tuple[str, str]:
                 raise ValueError(f"hook artifact invalid JSON: {e}")
         if not isinstance(art, dict) or not isinstance(art.get("hooks"), dict) or not art["hooks"]:
             raise ValueError("hook artifact must be a JSON object with non-empty 'hooks' dict")
+        _check_hook_artifact(art)
         return "hook.settings.snippet.json", json.dumps(art, indent=2) + "\n"
 
     if lever == "skill":
@@ -271,6 +351,8 @@ def _validate_artifact(lever: str, art, prop: dict) -> tuple[str, str]:
         nm = re.search(r"^name:\s*(\S+)", hdr, re.M)
         if not nm or not SLUG.match(nm.group(1)):
             raise ValueError("skill frontmatter name: must match ^[a-z0-9][a-z0-9-]*$")
+        if slug is not None and nm.group(1) != slug:
+            raise ValueError(f"skill frontmatter name {nm.group(1)!r} must equal the proposal slug {slug!r}")
         if not re.search(r"^description:\s*\S+", hdr, re.M):
             raise ValueError("skill frontmatter missing description:")
         if tokens.count(art) > 400:
@@ -290,6 +372,92 @@ def _validate_artifact(lever: str, art, prop: dict) -> tuple[str, str]:
         return "CLAUDE.md.snippet", art.rstrip() + "\n"
 
     raise ValueError(f"unsupported lever {lever!r}")
+
+
+def _new_staged_dir(cfg, today: str, slug: str):
+    """Create a fresh staged dir; never reuse (or overwrite) an existing proposal for the same slug on any date."""
+    base = cfg["paths"]["staged_dir"]
+    existing = [p.name for p in base.iterdir()] if base.is_dir() else []
+    n = 1
+    while True:
+        tag = f"audit-{slug}" + ("" if n == 1 else f"-{n}")
+        if not any(name == tag or name.endswith("-" + tag) for name in existing):
+            d = stage.safe_path(cfg, f"{today}-{tag}")
+            try:
+                d.mkdir(parents=True, exist_ok=False)
+                return d, tag
+            except FileExistsError:
+                pass
+        n += 1
+
+
+def _stage_proposal(cfg, st, health, today, prop, lever, slug, art_filename, art_text, dry_run, no_notion):
+    cid = prop.get("cluster_id")
+    fp = prop.get("fingerprint")
+    try:
+        cid_int = int(cid) if cid is not None else None
+    except (TypeError, ValueError):
+        cid_int = None  # model returned a non-numeric id; fall back to the fingerprint
+    cl = st.cluster(cid_int) if cid_int is not None else None
+    if cl is None and fp:
+        cl = st.cluster_by_fp(fp)
+    in_db = cl is not None
+    if cl is None:
+        cl = {
+            "id": cid_int if cid_int is not None else 0,
+            "fingerprint": fp or f"manual-{slug}",
+            "count": 0,
+            "session_count": 0,
+            "impact_score": 0.0,
+            "exemplar": {"title": str(prop.get("title") or slug)},
+        }
+
+    prop_norm = dict(prop, slug=slug, lever=lever, title=str(prop.get("title") or slug))
+    d, tag = _new_staged_dir(cfg, today, slug)
+    try:
+        stage.safe_path(cfg, d.name, art_filename).write_text(art_text)
+
+        # same unit as the post-merge rate: cluster signals inside the audit window / turns inside the window
+        win_hits = len(st.signals(cluster_id=cl["id"], since_ts=health.get("since_ts"))) if in_db else 0
+        pre_cluster_rate = round(100.0 * win_hits / max(1, health["turns"]), 2) if win_hits else 0.0
+        meta = {
+            "slug": slug,
+            "staged_name": d.name,
+            "cluster_id": cl.get("id"),
+            "fingerprint": cl.get("fingerprint"),
+            "lever": lever,
+            "prune_target": str(prop.get("prune_target") or ""),
+            "pre_health": health.get("health_score"),
+            "pre_cluster_rate": pre_cluster_rate,
+            "pre_win_rate": health.get("win_per_100"),
+            "created_ts": time.time(),
+        }
+        stage.safe_path(cfg, d.name, "audit_meta.json").write_text(json.dumps(meta, indent=2) + "\n")
+
+        payload = notion.audit_payload(cfg, prop_norm, cl, health)
+        notion.validate_payload(cfg, payload)
+        stage.safe_path(cfg, d.name, "payload.json").write_text(json.dumps(payload, indent=2) + "\n")
+
+        prune_line = f"- Prune target: `{meta['prune_target']}`\n" if meta["prune_target"] else ""
+        proposal_md = (
+            f"# Audit [{lever}]: {prop_norm['title']}\n\n"
+            f"- Health score: {health.get('health_score', 0):.1f}\n"
+            f"- Cluster: `{cl.get('id')}` (`{cl.get('fingerprint')}`)\n"
+            f"- Impact: {cl.get('impact_score', 0)} ({cl.get('session_count', 0)} sessions, {cl.get('count', 0)} signals)\n"
+            f"- Lever: `{lever}` (artifact: `{art_filename}`)\n"
+            f"{prune_line}\n"
+            f"## Rationale\n\n{prop.get('rationale') or prop.get('summary') or prop_norm['title']}\n\n"
+            f"## Apply\n\n```bash\nwsl-t3 apply {tag}\n```\n"
+        )
+        stage.safe_path(cfg, d.name, "proposal.md").write_text(proposal_md)
+
+        nres = {"mode": "skipped"} if no_notion else notion.write(cfg, payload, dry_run=dry_run)
+        if in_db:
+            st.set_cluster_status(cl["id"], "staged")
+    except BaseException:
+        shutil.rmtree(d, ignore_errors=True)  # never leave an orphan half-staged proposal
+        raise
+    return d, nres, art_filename, cl, prop_norm
 
 
 def finalize(cfg, raw_proposals, billed=0, days=7, dry_run=False, no_notion=False) -> dict:
@@ -318,75 +486,22 @@ def finalize(cfg, raw_proposals, billed=0, days=7, dry_run=False, no_notion=Fals
             continue
 
         try:
-            art_filename, art_text = _validate_artifact(lever, prop.get("artifact"), prop)
+            art_filename, art_text = _validate_artifact(lever, prop.get("artifact"), prop, slug=slug)
         except ValueError as e:
             rejected.append({"proposal": prop, "reason": str(e)})
             continue
 
-        cid = prop.get("cluster_id")
-        fp = prop.get("fingerprint")
-        cl = st.cluster(int(cid)) if cid is not None else None
-        if cl is None and fp:
-            cl = st.cluster_by_fp(fp)
-        in_db = cl is not None
-        if cl is None:
-            cl = {
-                "id": cid if cid is not None else 0,
-                "fingerprint": fp or f"manual-{slug}",
-                "count": 0,
-                "session_count": 0,
-                "impact_score": 0.0,
-                "exemplar": {"title": str(prop.get("title") or slug)},
-            }
+        try:
+            d, nres, art_filename, cl, prop_norm = _stage_proposal(
+                cfg, st, health, today, prop, lever, slug, art_filename, art_text, dry_run, no_notion
+            )
+        except Exception as e:  # one bad proposal (payload/notion/file write) must not sink the whole audit
+            rejected.append({"proposal": prop, "reason": f"staging failed: {type(e).__name__}: {e}"})
+            continue
 
-        prop_norm = dict(prop, slug=slug, lever=lever, title=str(prop.get("title") or slug))
-        d = stage.safe_path(cfg, f"{today}-audit-{slug}")
-        d.mkdir(parents=True, exist_ok=True)
-        stage.safe_path(cfg, d.name, art_filename).write_text(art_text)
-
-        pre_cluster_rate = round(100.0 * cl["count"] / max(1, health["turns"]), 2) if cl.get("count") else 0.0
-        meta = {
-            "slug": slug,
-            "staged_name": d.name,
-            "cluster_id": cl.get("id"),
-            "fingerprint": cl.get("fingerprint"),
-            "lever": lever,
-            "prune_target": str(prop.get("prune_target") or ""),
-            "pre_health": health.get("health_score"),
-            "pre_cluster_rate": pre_cluster_rate,
-            "pre_win_rate": health.get("win_per_100"),
-            "created_ts": time.time(),
-        }
-        stage.safe_path(cfg, d.name, "audit_meta.json").write_text(json.dumps(meta, indent=2) + "\n")
-
-        payload = notion.audit_payload(cfg, prop_norm, cl, health)
-        notion.validate_payload(cfg, payload)
-        stage.safe_path(cfg, d.name, "payload.json").write_text(json.dumps(payload, indent=2) + "\n")
-
-        prune_line = f"- Prune target: `{meta['prune_target']}`\n" if meta["prune_target"] else ""
-        proposal_md = (
-            f"# Audit [{lever}]: {prop_norm['title']}\n\n"
-            f"- Health score: {health.get('health_score', 0):.1f}\n"
-            f"- Cluster: `{cl.get('id')}` (`{cl.get('fingerprint')}`)\n"
-            f"- Impact: {cl.get('impact_score', 0)} ({cl.get('session_count', 0)} sessions, {cl.get('count', 0)} signals)\n"
-            f"- Lever: `{lever}` (artifact: `{art_filename}`)\n"
-            f"{prune_line}\n"
-            f"## Rationale\n\n{prop.get('rationale') or prop.get('summary') or prop_norm['title']}\n\n"
-            f"## Apply\n\n```bash\nwsl-t3 apply audit-{slug}\n```\n"
-        )
-        stage.safe_path(cfg, d.name, "proposal.md").write_text(proposal_md)
-
-        if no_notion:
-            nres = {"mode": "skipped"}
-        else:
-            nres = notion.write(cfg, payload, dry_run=dry_run)
         notion_out.append(nres)
         if first_ref is None and nres.get("ref"):
             first_ref = nres["ref"]
-
-        if in_db:
-            st.set_cluster_status(cl["id"], "staged")
-
         staged_out.append({
             "slug": slug,
             "staged_dir": str(d),
@@ -415,24 +530,29 @@ def finalize(cfg, raw_proposals, billed=0, days=7, dry_run=False, no_notion=Fals
 
 
 def _heuristic_proposals(cfg, st, patch_history: list[dict]) -> list[dict]:
-    cands = sorted(
-        st.clusters(polarity="FRICTION", status="candidate"),
-        key=lambda c: (-float(c.get("impact_score") or 0.0), int(c.get("id") or 0)),
-    )[:3]
-    bad_fps = {
-        h.get("fingerprint"): h.get("lever")
-        for h in patch_history
-        if h.get("type") == "patch_eval" and h.get("verdict") in ("DEGRADED", "ROLLED_BACK")
-    }
+    cands = _candidate_clusters(st, st.patch_evals())[:3]
+    worst: dict = {}  # fingerprint -> highest lever rank that already failed
+    for h in patch_history:
+        if h.get("type") == "patch_eval" and h.get("verdict") in _BAD_VERDICTS:
+            r = _LEVER_RANK.get(str(h.get("lever") or "").lower(), 0)
+            worst[h.get("fingerprint")] = max(worst.get(h.get("fingerprint"), -1), r)
     proposals = []
     for c in cands:
         ex = c.get("exemplar") or {}
         lever = str(ex.get("recommended_lever") or "skill").lower()
         if lever not in LEVERS:
             lever = "skill"
-        if c["fingerprint"] in bad_fps:
-            prev = bad_fps[c["fingerprint"]]
-            lever = ESCALATION.get(prev or lever, "hook")
+        failed = c["fingerprint"] in worst
+        if failed:
+            failed_lever = next(k for k, v in _LEVER_RANK.items() if v == worst[c["fingerprint"]])
+            esc = ESCALATION[failed_lever]
+            if _LEVER_RANK[esc] > _LEVER_RANK[lever]:
+                lever = esc
+        if lever == "hook":
+            # Hooks execute commands, so the zero-model path never writes one; a failed skill/hook has nowhere to go.
+            if failed:
+                continue
+            lever = "skill"
 
         raw_title = ex.get("title") or f"fix-cluster-{c['id']}"
         slug = _sanitize_slug(raw_title) or f"cluster-{c['id']}"
@@ -440,25 +560,8 @@ def _heuristic_proposals(cfg, st, patch_history: list[dict]) -> list[dict]:
         sample = str((ex.get("exemplars") or [""])[0]).replace("\n", " ")[:120]
         prune_target = ""
 
-        if lever == "hook":
-            matcher = ex.get("hook_matcher") or ("Bash" if "bash" in tags.lower() else "Edit|Write")
-            artifact = {
-                "hooks": {
-                    "PreToolUse": [
-                        {
-                            "matcher": matcher,
-                            "hooks": [
-                                {
-                                    "type": "command",
-                                    "command": "echo 'WSL_T3 hook guard: check command/edit pattern' >&2",
-                                }
-                            ],
-                        }
-                    ]
-                }
-            }
-        elif lever == "skill":
-            skill_slug = slug[:40]
+        if lever == "skill":
+            skill_slug = slug
             desc = f"Use when handling {tags} to avoid recurring friction."[:180]
             body = (
                 f"---\nname: {skill_slug}\ndescription: {desc}\n---\n\n"
@@ -542,10 +645,30 @@ def _parse_since(since) -> float:
     try:
         return float(s)
     except ValueError:
-        return datetime.datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+        pass
+    try:
+        dt = datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        raise SystemExit(f"invalid --since {since!r}: use epoch seconds or ISO-8601 (e.g. 2026-01-31T12:00:00Z)")
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)  # naive timestamps are UTC, never machine-local
+    return dt.timestamp()
 
 
-def evaluate(cfg, slug, since=None, min_turns=None) -> dict:
+def _turns_since(cursors: list[dict], ts: float) -> int:
+    """Turns after ts. Sessions straddling ts only count the post-ts share (turn_count is cumulative)."""
+    total = 0
+    for c in cursors:
+        n = int(c.get("turn_count") or 0)
+        first, last = c.get("first_ts"), c.get("last_ts")
+        if first is not None and last is not None and first < ts:
+            span = last - first
+            n = round(n * max(0.0, last - ts) / span) if span > 0 else 0
+        total += n
+    return total
+
+
+def evaluate(cfg, slug, since=None, min_turns=None, recluster=True) -> dict:
     from . import apply as apply_mod, cluster, telemetry
 
     st = Store(cfg)
@@ -555,6 +678,13 @@ def evaluate(cfg, slug, since=None, min_turns=None) -> dict:
     row = next((st.patch_eval(c) for c in candidates if st.patch_eval(c)), None)
     if not row:
         raise SystemExit(f"no patch_eval record for '{slug}'")
+    if row.get("verdict") == "ROLLED_BACK":
+        return {
+            "slug": row["slug"],
+            "verdict": "ROLLED_BACK",
+            "display": "ROLLED_BACK (patch was rolled back; not re-evaluated)",
+            "pre_health": row.get("pre_health"),
+        }
 
     if since is not None:
         effective_ts = _parse_since(since)
@@ -575,10 +705,26 @@ def evaluate(cfg, slug, since=None, min_turns=None) -> dict:
         ts_str = apply_mod.git(cfg["root"], "log", "-1", "--format=%ct", sha)
         effective_ts = float(ts_str.strip())
 
-    cluster.cluster_signals(cfg, st)
+    if recluster:
+        cluster.cluster_signals(cfg, st)
 
-    cursors = st.cursors(since_ts=effective_ts)
-    post_turns = sum(int(c.get("turn_count") or 0) for c in cursors)
+    cid = row.get("cluster_id")
+    if cid is not None and st.cluster(cid) is None:
+        # embedder reset / re-cluster left a dangling id: re-link by fingerprint or give up honestly
+        relinked = st.cluster_by_fp(row["fingerprint"]) if row.get("fingerprint") else None
+        if relinked is None:
+            st.update_patch_eval(row["slug"], effective_ts=effective_ts, verdict="INSUFFICIENT_DATA")
+            return {
+                "slug": row["slug"],
+                "verdict": "INSUFFICIENT_DATA",
+                "display": "INSUFFICIENT_DATA (cluster no longer exists after re-clustering)",
+                "cluster_missing": True,
+                "pre_health": row.get("pre_health"),
+            }
+        cid = relinked["id"]
+        st.update_patch_eval(row["slug"], cluster_id=cid)
+
+    post_turns = _turns_since(st.cursors(since_ts=effective_ts), effective_ts)
     min_t = int(min_turns) if min_turns is not None else int(cfg["telemetry"].get("eval_min_turns", 10))
     if post_turns < min_t:
         st.update_patch_eval(row["slug"], effective_ts=effective_ts, verdict="INSUFFICIENT_DATA")
@@ -599,7 +745,7 @@ def evaluate(cfg, slug, since=None, min_turns=None) -> dict:
     post_cluster_hits = 0
     for sig in st.signals(polarity="FRICTION", since_ts=effective_ts):
         scid = sig.get("cluster_id")
-        if row.get("cluster_id") is not None and scid == row["cluster_id"]:
+        if cid is not None and scid == cid:
             post_cluster_hits += 1
             continue
         if scid is not None and row.get("fingerprint"):
@@ -660,10 +806,10 @@ def evaluate(cfg, slug, since=None, min_turns=None) -> dict:
 
 
 def check_degraded_patches(cfg, st) -> list[dict]:
-    from . import apply as apply_mod
+    from . import apply as apply_mod, cluster
 
     min_t = int(cfg["telemetry"].get("eval_min_turns", 10))
-    degraded = []
+    due = []
     for row in st.patch_evals():
         if row.get("verdict") in ("ROLLED_BACK", "IMPROVED"):
             continue
@@ -676,12 +822,21 @@ def check_degraded_patches(cfg, st) -> list[dict]:
                 if not sha:
                     continue
                 eff_ts = float(apply_mod.git(cfg["root"], "log", "-1", "--format=%ct", sha).strip())
-            post_turns = sum(int(c.get("turn_count") or 0) for c in st.cursors(since_ts=float(eff_ts)))
-            if post_turns < min_t:
-                continue
-            res = evaluate(cfg, row["slug"], since=float(eff_ts), min_turns=min_t)
+            if _turns_since(st.cursors(since_ts=float(eff_ts)), float(eff_ts)) >= min_t:
+                due.append((row["slug"], float(eff_ts)))
+        except Exception as e:
+            log.warning("check_degraded_patches: skipping %s: %s: %s", row.get("slug"), type(e).__name__, e)
+    degraded = []
+    if due:
+        try:
+            cluster.cluster_signals(cfg, st)  # once, not once per patch
+        except Exception as e:
+            log.warning("check_degraded_patches: clustering failed: %s: %s", type(e).__name__, e)
+    for slug, eff_ts in due:
+        try:
+            res = evaluate(cfg, slug, since=eff_ts, min_turns=min_t, recluster=False)
             if res.get("verdict") == "DEGRADED":
                 degraded.append(res)
-        except Exception:
-            continue
+        except Exception as e:
+            log.warning("check_degraded_patches: evaluating %s failed: %s: %s", slug, type(e).__name__, e)
     return degraded

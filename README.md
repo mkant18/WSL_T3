@@ -10,6 +10,8 @@ cd ~/dev/wsl_t3 && uv sync --extra gpu        # yt-dlp, faster-whisper (CUDA), t
 uv run wsl-t3 doctor --install-skill          # checks deps; symlinks the T3 skill into ~/.agents/skills
 uv run wsl-t3 ingest https://www.instagram.com/reel/XXXX/ --dry-run
 ```
+Optional: `uv sync --extra telemetry` installs `fastembed` (local ONNX embeddings) for `wsl-t3 log cluster`. It is not required: `--embedder auto` (the default) uses fastembed when installed and otherwise falls back to the zero-dependency `tfidf` embedder. Audit packet token budgets (<= 4,000) are tiktoken estimates, not model-exact counts.
+
 Edit `config.yaml` (cookies browser, Notion property names, paths). Secrets: Notion token comes from Doppler (`notion-second-brain`); an API key in `.env` enables the LLM judge (`auto` picks `OPENROUTER_API_KEY`, then `ANTHROPIC_API_KEY`; or set `llm.backend`/`base_url`/`model`/`api_key_env` for OpenAI or any OpenAI-compatible server such as Ollama), otherwise a free heuristic judge is used.
 
 ## How Changes Take Effect

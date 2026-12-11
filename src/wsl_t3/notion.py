@@ -60,8 +60,9 @@ def validate_payload(cfg, p):
             errs.append(f"category not in {cfg['notion']['categories']}")
         if p["status"] not in cfg["notion"]["statuses"].values():
             errs.append("status not in config statuses")
+        schemes = ("http://", "https://", "fixture://") + (("audit://",) if p.get("item_type") == "audit" else ())
         for k in ("source_url", "tool_url"):
-            if not str(p[k]).startswith(("http://", "https://", "fixture://", "audit://")):
+            if not str(p[k]).startswith(schemes):
                 errs.append(f"{k} must be a URL")
         if len(p["title"]) > 100:
             errs.append("title too long")
@@ -70,6 +71,21 @@ def validate_payload(cfg, p):
     if errs:
         raise ValueError("invalid NSB payload: " + "; ".join(errs))
     return True
+
+
+def _confidence(v, default=50):
+    """Proposal confidence -> int 0-100. Accepts 0-1 floats, 0-100 numbers, '85%', and high/medium/low; else default (medium)."""
+    if isinstance(v, str):
+        s = v.strip().lower()
+        if s in ("high", "medium", "med", "low"):
+            return {"high": 85, "medium": 55, "med": 55, "low": 25}[s]
+        try:
+            v = float(s.rstrip("%"))
+        except ValueError:
+            return default
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
+        return default
+    return max(0, min(100, round(v * 100 if 0 <= v <= 1 else v)))
 
 
 def audit_payload(cfg, proposal, cluster, health) -> dict:
@@ -92,7 +108,7 @@ def audit_payload(cfg, proposal, cluster, health) -> dict:
         "source_url": f"audit://{cluster['fingerprint']}",
         "tool_url": f"audit://cluster/{cluster['id']}",
         "category": category,
-        "fit_score": max(0, min(100, int(proposal.get("confidence", 75)))),
+        "fit_score": _confidence(proposal.get("confidence")),
         "target": f"harness ({lever})",
         "repos": [],
         "summary": str(proposal.get("summary") or proposal["title"])[:400],

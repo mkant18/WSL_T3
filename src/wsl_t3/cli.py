@@ -1,5 +1,6 @@
 """wsl-t3 CLI: ingest | refresh-index | doctor | finalize | log | audit | evaluate."""
 import argparse
+import contextlib
 import datetime
 import json
 import sys
@@ -358,7 +359,8 @@ def main(argv=None):
         return 0
     elif args.cmd == "audit":
         if args.prepare:
-            res = audit.prepare(cfg, days=args.days, embedder=args.embedder)
+            with contextlib.redirect_stdout(sys.stderr):  # sync notices etc. must not pollute the JSON packet
+                res = audit.prepare(cfg, days=args.days, embedder=args.embedder)
             print(json.dumps(res, indent=2, default=str))
             _log(audit_prepare=True, total_tokens=res["total"], candidates=len(res["candidates"]), llm_tokens=0)
         else:

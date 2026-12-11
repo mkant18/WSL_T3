@@ -78,7 +78,7 @@ telemetry:
   sources:
     - {host: claude, glob: "~/.claude/projects/**/*.jsonl"}
     - {host: codex, glob: "~/.codex/sessions/**/*.jsonl"}
-  exclude_globs: ["*-tmp-*", "*scratch*", "*subagents*", "*verification*"]
+  exclude_globs: ["/tmp/*", "*-tmp-*", "*scratch*", "*subagents*", "*verification*"]
   respect_project_exclude: true
   embedder: auto                        # auto|fastembed|tfidf
   fastembed_model: "BAAI/bge-small-en-v1.5"

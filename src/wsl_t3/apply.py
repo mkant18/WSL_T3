@@ -44,6 +44,19 @@ def _changes(d, slug):
     return out
 
 
+def _audit_meta(d):
+    f = d / "audit_meta.json"
+    if not f.is_file():
+        return None
+    try:
+        meta = json.loads(f.read_text())
+    except ValueError as e:
+        raise SystemExit(f"{f}: invalid JSON ({e}); fix or delete it")
+    if not isinstance(meta, dict):
+        raise SystemExit(f"{f}: expected a JSON object")
+    return meta
+
+
 def _rec(cfg, slug):
     return cfg["paths"]["state_dir"] / "apply" / f"{slug}.json"
 
@@ -78,6 +91,7 @@ def apply(cfg, slug, local_only=False):
         raise SystemExit("slug must match [a-z0-9-]+")
     d = _staged(cfg, slug)
     changes = _changes(d, slug)
+    meta = _audit_meta(d)  # fail before any worktree/branch exists
     branch = f"upgrade/{slug}"
     if not git(root, "rev-parse", "--verify", "-q", "main", check=False):
         raise SystemExit("no 'main' branch")
@@ -105,10 +119,9 @@ def apply(cfg, slug, local_only=False):
     if not _verify(wt):
         print(f"branch kept at {wt} for inspection; 'wsl-t3 rollback {slug}' drops it")
         return 1
-    meta_file = d / "audit_meta.json"
-    if meta_file.is_file():
+    rc = _publish(wt, branch, f"wsl-t3 apply: {slug}", f"Applies staged proposal `{d.name}` (verify.sh passed locally).\n\nRollback: `wsl-t3 rollback {slug}`", local_only)
+    if meta is not None and rc == 0:  # only record once the branch/PR actually exists
         from .store import Store
-        meta = json.loads(meta_file.read_text())
         st = Store(cfg)
         st.put_patch_eval({
             "slug": slug,
@@ -122,9 +135,9 @@ def apply(cfg, slug, local_only=False):
             "pre_win_rate": meta.get("pre_win_rate"),
             "verdict": "PENDING_MERGE",
         })
-        if meta.get("cluster_id"):
+        if meta.get("cluster_id") and not local_only:  # a local-only branch is not an applied patch
             st.set_cluster_status(meta["cluster_id"], "applied")
-    return _publish(wt, branch, f"wsl-t3 apply: {slug}", f"Applies staged proposal `{d.name}` (verify.sh passed locally).\n\nRollback: `wsl-t3 rollback {slug}`", local_only)
+    return rc
 
 
 def _is_ancestor(root, sha):
@@ -144,7 +157,17 @@ def _merged_commit(root, rec, ref):
     return sha if sha and _is_ancestor(root, sha) else None
 
 
-def _record_rollback(cfg, ref):
+def _slug_for_sha(root, sha):
+    """Slug of the apply a commit (or merge commit) carries, read from its message / parents' messages."""
+    parents = git(root, "rev-list", "--parents", "-n1", sha).split()[1:]
+    for c in [sha, *parents]:
+        m = re.search(r"wsl-t3 apply: ([a-z0-9][a-z0-9-]*)|upgrade/([a-z0-9][a-z0-9-]*)", git(root, "log", "-n1", "--format=%B", c))
+        if m:
+            return m.group(1) or m.group(2)
+    return None
+
+
+def _record_rollback(cfg, ref, sha=None):
     db = cfg["paths"]["state_dir"] / "wsl_t3.db"
     if not db.exists():
         return
@@ -153,11 +176,13 @@ def _record_rollback(cfg, ref):
     candidates = [ref, f"audit-{ref}"]
     if ref.startswith("audit-"):
         candidates.append(ref.removeprefix("audit-"))
+    if sha and (slug := _slug_for_sha(cfg["root"], sha)):  # rollback by commit SHA
+        candidates += [slug, f"audit-{slug}"]
     row = next((st.patch_eval(c) for c in candidates if st.patch_eval(c)), None)
     if row:
         st.update_patch_eval(row["slug"], verdict="ROLLED_BACK")
-        if row.get("cluster_id"):
-            st.set_cluster_status(row["cluster_id"], "open", reason=f"rolled back {row['slug']}")
+        if row.get("cluster_id"):  # candidate (not open) so the audit can re-propose it
+            st.set_cluster_status(row["cluster_id"], "candidate", reason=f"rolled back {row['slug']}")
 
 
 def rollback(cfg, ref, local_only=False):
@@ -193,5 +218,7 @@ def rollback(cfg, ref, local_only=False):
     if not _verify(wt):
         print(f"branch kept at {wt}")
         return 1
-    _record_rollback(cfg, ref)
-    return _publish(wt, branch, f"wsl-t3 rollback: {ref}", f"Reverts {sha[:7]} (`{ref}`).", local_only)
+    rc = _publish(wt, branch, f"wsl-t3 rollback: {ref}", f"Reverts {sha[:7]} (`{ref}`).", local_only)
+    if rc == 0:  # a failed push/PR leaves the patch live: do not mark it rolled back
+        _record_rollback(cfg, ref, sha)
+    return rc

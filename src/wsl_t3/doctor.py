@@ -1,4 +1,5 @@
 """wsl-t3 doctor: verifies local deps, env, Notion connectivity, harness symlinks."""
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -65,19 +66,30 @@ def checks(cfg, offline=False):
     for k in ("projects_root", "skill_index", "claude_dir", "t3_dir"):
         add(f"path {k}", p[k].exists(), str(p[k]), warn=(k == "t3_dir"))
     out += harness.status(cfg)
-    try:
-        import fastembed  # noqa: F401
-        add("telemetry embedder", True, "fastembed (onnx)")
-    except ImportError:
+    want = (cfg.get("telemetry") or {}).get("embedder", "auto")
+    have_fe = importlib.util.find_spec("fastembed") is not None  # find_spec: importing loads onnxruntime
+    if have_fe:
+        add("telemetry embedder", True, f"fastembed (onnx), configured={want}")
+    elif want == "fastembed":
+        add("telemetry embedder", False, "embedder: fastembed but not installed -> uv sync --extra telemetry (or set embedder: auto|tfidf)", warn=True)
+    else:
         add("telemetry embedder", True, "tfidf fallback (optional: uv sync --extra telemetry)")
     db_path = p["state_dir"] / "wsl_t3.db"
     if db_path.exists():
-        st = Store(cfg)
-        la = st.last_audit()
-        audit_str = f"last_audit={round((time.time() - la['ts']) / 86400, 1)}d" if la else "last_audit=never"
-        add("telemetry store", True,
-            f"cursors={len(st.cursors())} signals={len(st.signals())} "
-            f"candidates={len(st.clusters(status='candidate'))} {audit_str}")
+        try:
+            st = Store(cfg)
+            la = st.last_audit()
+            audit_str = f"last_audit={round((time.time() - la['ts']) / 86400, 1)}d" if la else "last_audit=never"
+
+            def count(method, table):
+                f = getattr(st, method, None)
+                return f() if f else st.db.execute(f"select count(*) from {table}").fetchone()[0]
+
+            add("telemetry store", True,
+                f"cursors={count('count_cursors', 'session_cursors')} signals={count('count_signals', 'signals')} "
+                f"candidates={len(st.clusters(status='candidate'))} {audit_str}")
+        except Exception as e:  # locked / corrupt DB must not crash doctor
+            add("telemetry store", False, f"db unreadable: {str(e)[:100]}")
     else:
         add("telemetry store", False, "no sessions synced yet -> wsl-t3 log sync", warn=True)
     if not offline:
