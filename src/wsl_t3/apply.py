@@ -219,6 +219,6 @@ def rollback(cfg, ref, local_only=False):
         print(f"branch kept at {wt}")
         return 1
     rc = _publish(wt, branch, f"wsl-t3 rollback: {ref}", f"Reverts {sha[:7]} (`{ref}`).", local_only)
-    if rc == 0:  # a failed push/PR leaves the patch live: do not mark it rolled back
+    if rc == 0 and not local_only:  # a failed push/PR or a local-only revert leaves the patch live on main: do not mark it rolled back
         _record_rollback(cfg, ref, sha)
     return rc

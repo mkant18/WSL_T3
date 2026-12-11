@@ -442,8 +442,15 @@ def test_closed_loop_apply_evaluate_rollback(tmp_path, monkeypatch):
     assert ev_wdrop["verdict"] == "DEGRADED"
     assert ev_wdrop["win_regressed"] is True
 
-    # Rollback updates patch_evals.verdict == 'ROLLED_BACK' and reopens cluster
+    # A local-only rollback never reached main: the patch stays live, nothing is recorded
     assert apply.rollback(cfg, slug, local_only=True) == 0
+    assert st.patch_eval(slug)["verdict"] == "DEGRADED"  # kept as-is, not marked ROLLED_BACK
+    wt = cfg["paths"]["state_dir"] / "worktrees" / "rollback-guard-pip"
+    subprocess.run(["git", "worktree", "remove", "--force", str(wt)], cwd=repo, env=env, check=True)
+    subprocess.run(["git", "branch", "-D", "rollback/guard-pip"], cwd=repo, env=env, check=True)
+    # A real rollback updates patch_evals.verdict == 'ROLLED_BACK' and reopens cluster
+    monkeypatch.setattr(apply, "_publish", lambda *a: 0)
+    assert apply.rollback(cfg, slug) == 0
     assert st.patch_eval(slug)["verdict"] == "ROLLED_BACK"
     assert st.cluster(cand["id"])["status"] == "candidate"
 
