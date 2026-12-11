@@ -1,5 +1,6 @@
-"""wsl-t3 CLI: ingest | refresh-index | doctor | finalize. One reel -> many items (parent + children)."""
+"""wsl-t3 CLI: ingest | refresh-index | doctor | finalize | log | audit | evaluate."""
 import argparse
+import contextlib
 import datetime
 import json
 import sys
@@ -7,7 +8,7 @@ import time
 
 from . import acquire as acq
 from . import apply as applymod
-from . import config, cookies, doctor, enrich, extract, harness, judge, manifest, notion, profiles, stage, tokens
+from . import audit, cluster, config, cookies, doctor, enrich, extract, harness, judge, manifest, notion, profiles, stage, telemetry, tokens
 from . import items as items_mod
 from .store import Store
 
@@ -242,6 +243,40 @@ def main(argv=None):
     d = sub.add_parser("doctor", help="verify local dependencies")
     d.add_argument("--offline", action="store_true")
     d.add_argument("--install-skill", action="store_true", help="alias of: wsl-t3 install")
+    lg = sub.add_parser("log", help="telemetry sync, status, and clustering")
+    lg_sub = lg.add_subparsers(dest="log_cmd", required=True)
+    ls = lg_sub.add_parser("sync", help="incrementally sync session JSONL telemetry")
+    ls.add_argument("--quiet", action="store_true")
+    ls.add_argument("--json", action="store_true")
+    lst = lg_sub.add_parser("status", help="show telemetry health score, skill ROI, and candidate clusters")
+    lst.add_argument("--days", type=int, default=7)
+    lst.add_argument("--json", action="store_true")
+    lc = lg_sub.add_parser("cluster", help="embed and cluster telemetry signals")
+    lc.add_argument("--embedder", choices=["auto", "fastembed", "tfidf"], default=None)
+    lc.add_argument("--threshold", type=float, default=None)
+    lc.add_argument("--json", action="store_true")
+    au = sub.add_parser("audit", help="prepare or run weekly harness telemetry audit")
+    au.add_argument("--prepare", action="store_true")
+    au.add_argument("--days", type=int, default=7)
+    au.add_argument("--backend", choices=["auto", *judge.PRESETS, *judge.OFFLINE], default="auto")
+    au.add_argument("--embedder", choices=["auto", "fastembed", "tfidf"], default=None)
+    au.add_argument("--dry-run", action="store_true")
+    au.add_argument("--no-notion", action="store_true")
+    au.add_argument("--json", action="store_true")
+    af = sub.add_parser("audit-finalize", help="validate and stage audit proposals JSON")
+    af.add_argument("proposals", help="JSON array string or - for stdin")
+    af.add_argument("--billed", type=int, default=0)
+    af.add_argument("--days", type=int, default=7)
+    af.add_argument("--dry-run", action="store_true")
+    af.add_argument("--no-notion", action="store_true")
+    ad = sub.add_parser("audit-dismiss", help="dismiss a candidate friction cluster")
+    ad.add_argument("cluster_id", type=int)
+    ad.add_argument("--reason", default="")
+    ev = sub.add_parser("evaluate", help="evaluate pre/post health for a merged audit patch")
+    ev.add_argument("slug")
+    ev.add_argument("--since", default=None)
+    ev.add_argument("--min-turns", type=int, default=None)
+    ev.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
     cfg = config.load()
     if args.cmd == "ingest":
@@ -268,7 +303,106 @@ def main(argv=None):
         print(f"# profiles: {n} repos, domains {doms}, oldest {age}d, stale {len(stale)}")
         _log(manifest_tokens=tokens.count(text), rebuilt=rebuilt, elapsed_ms=round((time.time() - t0) * 1000))
         return 0
-    else:
+    elif args.cmd == "log":
+        if args.log_cmd == "sync":
+            res = telemetry.sync(cfg, quiet=(args.quiet and not args.json))
+            if args.json:
+                print(json.dumps(res, indent=2, default=str))
+            elif not args.quiet:
+                print(f"sync: files_read={res['files_read']} bytes={res['bytes_read']} signals_added={res['signals_added']}")
+                for n in res.get("notices") or []:
+                    print(f"notice: {n}")
+                _log(files_read=res["files_read"], bytes_read=res["bytes_read"], signals=res["signals_added"],
+                     llm_tokens=0, elapsed_ms=res["elapsed_ms"])
+        elif args.log_cmd == "status":
+            res = telemetry.status(cfg, days=args.days)
+            if args.json:
+                print(json.dumps(res, indent=2, default=str))
+            else:
+                print(
+                    f"Health Score ({res['days']}d): {res['health_score']} | "
+                    f"sessions={res['sessions']} turns={res['turns']} "
+                    f"tool_error_rate={res['tool_error_rate']:.4f} "
+                    f"friction/100={res['friction_per_100']:.2f} win/100={res['win_per_100']:.2f}"
+                )
+                if res.get("skill_roi"):
+                    print("Skill ROI:")
+                    for r in res["skill_roi"][:8]:
+                        delta_s = f" delta={r['delta']:+.1f}" if r.get("delta") is not None else ""
+                        print(f"  {r['skill']}: sessions={r['sessions']} health={r['health_with']}{delta_s}")
+                cands = [c for c in (res.get("clusters") or []) if c.get("status") == "candidate"]
+                if cands:
+                    print("Top candidate clusters:")
+                    for c in cands[:5]:
+                        ex = c.get("exemplar") or {}
+                        print(
+                            f"  #{c['id']} impact={c.get('impact_score', 0):.1f} "
+                            f"sess={c.get('session_count', 0)} cnt={c.get('count', 0)} "
+                            f"[{ex.get('recommended_lever', 'skill')}] {ex.get('title', '')[:60]}"
+                        )
+                for n in res.get("notices") or []:
+                    print(f"notice: {n}")
+        elif args.log_cmd == "cluster":
+            t0 = time.time()
+            res = cluster.cluster_signals(cfg, Store(cfg), embedder=args.embedder, threshold=args.threshold)
+            elapsed_ms = round((time.time() - t0) * 1000)
+            if args.json:
+                print(json.dumps(res, indent=2, default=str))
+            else:
+                print(
+                    f"cluster: embedder={res['embedder']} threshold={res['threshold']} "
+                    f"embedded={res['embedded_count']} total={res['clusters_total']} "
+                    f"candidates={res['candidates']} anchors={res['anchors']} noise={res['noise']}"
+                )
+            _log(embedder=res["embedder"], candidates=res["candidates"], anchors=res["anchors"],
+                 llm_tokens=0, elapsed_ms=elapsed_ms)
+        return 0
+    elif args.cmd == "audit":
+        if args.prepare:
+            with contextlib.redirect_stdout(sys.stderr):  # sync notices etc. must not pollute the JSON packet
+                res = audit.prepare(cfg, days=args.days, embedder=args.embedder)
+            print(json.dumps(res, indent=2, default=str))
+            _log(audit_prepare=True, total_tokens=res["total"], candidates=len(res["candidates"]), llm_tokens=0)
+        else:
+            res = audit.run_audit(cfg, days=args.days, backend=args.backend, embedder=args.embedder,
+                                  dry_run=args.dry_run, no_notion=args.no_notion)
+            if args.json:
+                print(json.dumps(res, indent=2, default=str))
+            else:
+                slugs = [s["slug"] for s in res.get("staged", [])]
+                print(
+                    f"audit #{res['audit_id']}: health_score={res['health_score']} "
+                    f"staged={slugs} rejected={len(res.get('rejected', []))}"
+                )
+            _log(audit_id=res["audit_id"], staged=len(res["staged"]), llm_tokens=res.get("llm_tokens", 0))
+        return 0
+    elif args.cmd == "audit-finalize":
+        raw = sys.stdin.read() if args.proposals == "-" else args.proposals
+        res = audit.finalize(cfg, raw, billed=args.billed, days=args.days,
+                             dry_run=args.dry_run, no_notion=args.no_notion)
+        print(json.dumps(res, indent=2, default=str))
+        return 0
+    elif args.cmd == "audit-dismiss":
+        res = audit.dismiss(cfg, args.cluster_id, reason=args.reason)
+        print(json.dumps({"dismissed": res["id"], "status": res["status"], "fingerprint": res["fingerprint"]},
+                         indent=2, default=str))
+        return 0
+    elif args.cmd == "evaluate":
+        res = audit.evaluate(cfg, args.slug, since=args.since, min_turns=args.min_turns)
+        if args.json:
+            print(json.dumps(res, indent=2, default=str))
+        else:
+            print(res["display"])
+            if "post_health" in res:
+                print(
+                    f"  health: {res['pre_health']} -> {res['post_health']} | "
+                    f"cluster_rate: {res['pre_cluster_rate']} -> {res['post_cluster_rate']} | "
+                    f"win_rate: {res['pre_win_rate']} -> {res['post_win_rate']}"
+                )
+            elif res.get("pre_health") is not None:
+                print(f"  pre_health: {res['pre_health']}")
+        return 0
+    elif args.cmd == "doctor":
         if args.install_skill:
             print(harness.install(cfg))
         rows = doctor.checks(cfg, args.offline)

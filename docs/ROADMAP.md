@@ -19,6 +19,15 @@ Every agent knows WSL_T3 manages its harness, and every change to that harness i
    - `WIN`: approval ("perfect", "ship it") followed by `git push` / `gh pr create` with zero follow-up edits.
 3. **Local clustering.** CPU embeddings (`fastembed`/ONNX) cluster recurring FRICTION episodes; one-off noise is dropped (min cluster size). WIN clusters are kept as regression anchors.
 4. **Batch audit.** One prompt (<= 4,000 input tokens: top friction clusters + win anchors + manifest) proposes surgical diffs, written to `staged/` and effectuated through `wsl-t3 apply` (branch + verify + PR). Results sync to Notion NSB.
-5. **Closed loop.** A rolling **Harness Health Score** (friction rate per 100 turns, win rate, tool-error rate) is computed before and after each merged change by `wsl-t3 evaluate`; a change that regresses the score or any WIN anchor is rolled back with `wsl-t3 rollback`.
+5. **Closed loop.** A rolling **Harness Health Score** (friction rate per 100 turns, win rate, tool-error rate) is computed before and after each merged change by `wsl-t3 evaluate`; a change that regresses the score or any WIN anchor is flagged DEGRADED and should be reverted with `wsl-t3 rollback` (manual today; see "Not yet").
 
-Not built yet: everything in Phase 2.
+**Phase 2: Implemented**
+- CLI: `wsl-t3 log sync` / `status` / `cluster`, `wsl-t3 audit [--prepare]`, `wsl-t3 audit-finalize`, `wsl-t3 audit-dismiss`, and `wsl-t3 evaluate`.
+- Skill & hook: `skills/wsl-t3-audit/SKILL.md` (`/wsl-t3-audit`) and non-blocking `SessionEnd` hook `harness/hooks/telemetry-sync.json`.
+- Notices ("audit due", "patch DEGRADED") are computed on every sync and shown by `wsl-t3 log status` and non-quiet `wsl-t3 log sync`.
+- `wsl-t3 evaluate` computes the verdict (IMPROVED / DEGRADED / INSUFFICIENT_DATA) and recommends the rollback command.
+
+**Phase 2: Not yet**
+- Automatic rollback on regression: `evaluate` only recommends `wsl-t3 rollback <slug>`; a human runs it.
+- Proactive notice surfacing: the `SessionEnd` hook runs `log sync --quiet`, but Claude Code does not display SessionEnd stdout, so notices are pull-only (`log status`, `doctor`) until a visible surface (e.g. a SessionStart hook) is added.
+- Scheduled evaluation of merged patches (it is run on demand).

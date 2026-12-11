@@ -1,0 +1,4 @@
+{"type":"user","timestamp":"2026-12-10T10:05:01Z","cwd":"/tmp/proj_alpha","message":{"role":"user","content":"Implement feature X"}}
+{"type":"assistant","timestamp":"2026-12-10T10:05:02Z","message":{"role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"tu_1","name":"Edit","input":{"file_path":"src/feat.py"}}]}}
+{"type":"user","timestamp":"2026-12-10T10:05:03Z","message":{"role":"user","content":"looks good, lgtm, open the PR"}}
+{"type":"assistant","timestamp":"2026-12-10T10:05:04Z","message":{"role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"tu_2","name":"Bash","input":{"command":"gh pr create --fill"}}]}}

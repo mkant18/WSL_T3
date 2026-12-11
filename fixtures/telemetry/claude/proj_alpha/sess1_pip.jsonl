@@ -1,0 +1,5 @@
+{"type":"user","timestamp":"2026-12-10T10:00:01Z","cwd":"/tmp/proj_alpha","message":{"role":"user","content":"Add requests to dependencies."}}
+{"type":"assistant","timestamp":"2026-12-10T10:00:02Z","message":{"role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"tu_1","name":"Edit","input":{"file_path":"pyproject.toml"}},{"type":"tool_use","id":"tu_2","name":"Bash","input":{"command":"pip install requests OPENAI_API_KEY=sk-proj-FAKEKEY1234567890abcdefXYZ"}}]}}
+{"type":"user","timestamp":"2026-12-10T10:00:03Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu_2","is_error":true,"content":"ERROR: broken environment, wrong python"}]}}
+{"type":"user","timestamp":"2026-12-10T10:00:04Z","message":{"role":"user","content":"No, stop — why did you run pip install instead of uv? Revert that"}}
+{"type":"assistant","timestamp":"2026-12-10T10:00:05Z","message":{"role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"tool_use","id":"tu_3","name":"Bash","input":{"command":"git restore pyproject.toml"}}]}}

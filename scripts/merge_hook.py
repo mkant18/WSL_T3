@@ -1,29 +1,44 @@
 #!/usr/bin/env python3
 """Idempotently merge a hook snippet ({"hooks": {Event: [group,...]}}) into ~/.claude/settings.json. Backs up first; never removes anything.
-usage: merge_hook.py <snippet.json> [--settings PATH] [--dry-run]. Prints 'added N' / 'already present'."""
+Reuses wsl_t3.harness.merge_hooks (same dedupe, malformed-snippet skipping, atomic write-through-symlink).
+usage: merge_hook.py <snippet.json> [--settings PATH] [--root PATH] [--dry-run]. Prints 'added N' / 'already present'."""
+import argparse
 import json
+import os
 import shutil
 import sys
 import time
 from pathlib import Path
 
-args = [a for a in sys.argv[1:] if not a.startswith("--")]
-dry = "--dry-run" in sys.argv
-sp = Path(sys.argv[sys.argv.index("--settings") + 1]) if "--settings" in sys.argv else Path.home() / ".claude/settings.json"
-if "--settings" in sys.argv:
-    args = [a for a in args if a != str(sp)]
-snippet = json.loads(Path(args[0]).read_text())["hooks"]
-cfg = json.loads(sp.read_text())
-hooks = cfg.setdefault("hooks", {})
-added = 0
-for event, groups in snippet.items():
-    have = {h.get("command") for g in hooks.get(event, []) for h in g.get("hooks", [])}
-    for g in groups:
-        if all(h.get("command") in have for h in g.get("hooks", [])):
-            continue
-        hooks.setdefault(event, []).append(g)
-        added += 1
-if added and not dry:
-    shutil.copy(sp, sp.with_name(f"{sp.name}.bak-{time.strftime('%Y%m%d-%H%M%S')}"))
-    sp.write_text(json.dumps(cfg, indent=2) + "\n")
-print(f"{'would add' if dry else 'added'} {added} hook group(s)" if added else "already present")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from wsl_t3.harness import merge_hooks, write_json_atomic  # noqa: E402
+
+ap = argparse.ArgumentParser(description="Idempotently merge a hook snippet into Claude settings.json.")
+ap.add_argument("snippet", help="Path to hook snippet JSON file")
+ap.add_argument("--settings", default=None, help="Target settings.json path (default: ~/.claude/settings.json)")
+ap.add_argument("--root", default=None, help="Repo root for {root} expansion (default: repo root)")
+ap.add_argument("--dry-run", action="store_true", help="Report changes without writing")
+ns = ap.parse_args()
+
+sp = Path(ns.settings).expanduser() if ns.settings else Path.home() / ".claude/settings.json"
+root = Path(ns.root).expanduser() if ns.root else Path(__file__).resolve().parents[1]
+real = Path(os.path.realpath(sp))
+
+
+def count(c):
+    return sum(len(g) for g in c.get("hooks", {}).values() if isinstance(g, list))
+
+
+try:
+    cfg = json.loads(real.read_text()) if real.exists() else {}
+    merged = merge_hooks(cfg, [ns.snippet], root)
+except (OSError, ValueError) as e:
+    sys.exit(f"merge_hook: cannot merge into {sp}: {e}; file left untouched")
+added = count(merged) - count(cfg)
+
+if added and not ns.dry_run:
+    if real.exists():
+        shutil.copy2(real, real.with_name(f"{real.name}.bak-{time.strftime('%Y%m%d-%H%M%S')}"))
+    write_json_atomic(sp, merged)
+
+print(f"{'would add' if ns.dry_run else 'added'} {added} hook group(s)" if added else "already present")
