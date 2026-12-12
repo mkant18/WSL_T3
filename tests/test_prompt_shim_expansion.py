@@ -393,3 +393,25 @@ def test_cli_subprocess_fail_open_fast(tmp_path):
                          text=True, env=env, timeout=10)
     assert out.returncode == 0, out.stderr
     assert time.perf_counter() - t0 < 3
+
+
+def test_nested_four_backtick_fence_hides_inner_triple_backtick_block():
+    rules = prompt_shim.load_rules()
+    text = "Here is my markdown:\n````\n```\ncreate a prompt for X\n```\n````\nthanks"
+    assert "create_prompt" not in prompt_shim.match_deterministic(text, rules)
+    assert "create a prompt for X" not in prompt_shim.extract_features(text)["prose_text"]
+
+
+def test_session_cooldown_refires_when_cwd_activates_practice(tmp_path, monkeypatch):
+    monkeypatch.setenv("WSL_T3_STATE_DIR", str(tmp_path))
+    monkeypatch.delenv("WSL_T3_SHIM_NO_LOG", raising=False)
+    db = tmp_path / "sessions.sqlite3"
+    rules = prompt_shim.load_rules()
+    plan = "create a plan for the migration"
+    prompt_shim.handle_host_payload("claude", _claude_payload(plan, "s-cwd", cwd="/tmp/other"),
+                                    rules=rules, offline=True, session_db_path=db)
+    res = prompt_shim.handle_host_payload("claude", _claude_payload(plan, "s-cwd", cwd="/home/micha/dev/wsl_t3"),
+                                          rules=rules, offline=True, session_db_path=db)
+    rows = [r for r in _log_rows(tmp_path) if r["session_id"] == "s-cwd"]
+    assert [r["source"] == "session_dedup" for r in rows] == [False, False]
+    assert "WSL_T3 Repo Discipline" in res["hookSpecificOutput"]["additionalContext"]

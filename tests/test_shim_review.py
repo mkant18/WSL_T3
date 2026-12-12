@@ -157,3 +157,37 @@ def test_session_dedup_and_cwd_are_metadata_only_in_log(tmp_path, monkeypatch):
     row = json.loads((tmp_path / "shim_inject.jsonl").read_text().splitlines()[0])
     assert "wsl_t3_repo_discipline" in row["practices"] and row["tokens"] > 0
     assert "zebra" not in json.dumps(row)
+
+
+def test_budget_finding_lists_priority_dropped_practices_on_real_rules():
+    r = _rules()
+    r["practices"]["delusional_amplifier"]["instruction"] = "word " * 150
+    r["practices"]["plan_invariants_and_gate"]["instruction"] = "word " * 150
+    b = shim_review.budget(r)
+    assert b["dropped_worst_case"]
+    msgs = [x for x in shim_review.findings(b, None, None, None, r) if x["target"] == "dropped_practices"]
+    assert len(msgs) == 1 and msgs[0]["kind"] == "budget"
+    assert f"{len(b['dropped_worst_case'])} enabled practice(s) priority-dropped" in msgs[0]["msg"]
+    assert all(pid in msgs[0]["msg"] for pid in b["dropped_worst_case"])
+    clean = shim_review.findings(shim_review.budget(_rules()), None, None, None, _rules())
+    assert not [x for x in clean if x["target"] == "dropped_practices"]
+
+
+def test_transcript_thinking_only_entry_does_not_swallow_reply(tmp_path):
+    import hashlib
+    sid = "sid-think"
+    prompt = "create a plan for the migration"
+    sha = hashlib.sha1(prompt.encode("utf-8", "replace")).hexdigest()[:12]
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    lines = [
+        {"type": "user", "message": {"content": prompt}},
+        {"type": "assistant", "message": {"content": [{"type": "thinking", "thinking": "hmm"}]}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "Active practices: plan first."}]}},
+    ]
+    (proj / f"{sid}.jsonl").write_text("\n".join(json.dumps(x) for x in lines))
+    events = [{"session_id": sid, "tokens": 40, "turn_sha": sha}]
+    replies = shim_review._replies_from_transcripts({sid: events}, tmp_path)
+    assert replies[sid] == ["Active practices: plan first."]
+    c = shim_review.compliance(events, projects_dir=tmp_path)
+    assert c["checked_turns"] >= 1 and c["compliant_turns"] == 1

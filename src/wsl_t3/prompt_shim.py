@@ -93,7 +93,7 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
-_FENCE_RE = re.compile(r"```.*?```", re.S)
+_FENCE_RE = re.compile(r"(`{3,})[\s\S]*?\1")
 _STACK_TRACE_RE = re.compile(
     r"Traceback \(most recent call last\):|File \"[^\"]+\", line \d+|\b\w+(?:Error|Exception):"
 )
@@ -105,7 +105,7 @@ def extract_features(prompt: str, cwd: str | None = None) -> dict[str, Any]:
     prose_text = _FENCE_RE.sub(" ", text)
     return {
         "prose_text": prose_text,
-        "code_text": "\n".join(_FENCE_RE.findall(text)),
+        "code_text": "\n".join(m.group(0) for m in _FENCE_RE.finditer(text)),
         "has_stack_trace": bool(_STACK_TRACE_RE.search(text)),
         "starts_with_slash": prose_text.lstrip().startswith("/"),
         "cwd": cwd or "",
@@ -772,7 +772,9 @@ def handle_host_payload(
     res["injected"] = res["text"]
     session_id = str(payload.get("session_id") or payload.get("sessionId") or "")
     if session_id and res["intents"] and res["injected"]:
-        if not _session_should_inject(session_id, res["intents"], int(rules.get("session_cooldown_turns", 25)),
+        # Key on intents AND rendered practice ids so a newly cwd-activated practice re-fires the injection.
+        session_key = sorted(res["intents"]) + sorted(f"practice:{p}" for p in res["active_practices"])
+        if not _session_should_inject(session_id, session_key, int(rules.get("session_cooldown_turns", 25)),
                                       db_path=session_db_path):
             res.update(injected="", text="", tokens=0, source="session_dedup", active_practices=[], matched=False)
     text = res["text"]

@@ -5,7 +5,7 @@ version: 1
 
 settings:
   max_injected_tokens: 250   # hard invariant: worst-case rendered injection <= 250
-  session_cooldown_turns: 25 # inject once per session; re-inject on intent-set change or after this many turns
+  session_cooldown_turns: 25 # inject once per session; re-inject on intent-set change or after this many matched turns
   global_opt_out_patterns:
     - '\b(--no-shim|no-shim|skip\s+shim|disable\s+shim)\b'
   jev:

@@ -195,8 +195,10 @@ def _replies_from_transcripts(injected: dict[str, list[dict[str, Any]]], project
             elif entry.get("type") == "assistant" and pending is not None:
                 texts = [b.get("text", "") for b in (content or []) if isinstance(b, dict) and b.get("type") == "text"] \
                     if isinstance(content, list) else [str(content or "")]
-                by_sha.setdefault(pending, "".join(texts))
-                pending = None
+                reply = "".join(texts)
+                if reply:  # thinking / tool_use-only entries keep the prompt pending until the text block arrives
+                    by_sha.setdefault(pending, reply)
+                    pending = None
         out[sid] = [by_sha.get(str(e.get("turn_sha")), "") for e in evs]
     return out
 
@@ -275,6 +277,11 @@ def findings(b: dict, rp: dict | None, inj: dict | None, eff: dict | None, rules
     for iid in b["over_cap_intents"]:
         f.append({"kind": "budget", "target": iid, "lever": "instruction",
                   "msg": f"{iid} untrimmed worst-case {b['per_intent_tokens'][iid]} > cap {b['cap']}; trim or split its practices"})
+    if b["dropped_worst_case"]:
+        ids = b["dropped_worst_case"]
+        f.append({"kind": "budget", "target": "dropped_practices", "lever": "instruction",
+                  "msg": f"{len(ids)} enabled practice(s) priority-dropped from worst-case injection "
+                         f"(untrimmed {b['untrimmed_worst_case_tokens']} > cap {b['cap']}): {', '.join(ids)}"})
     if b["rendered_worst_case_tokens"] > b["cap"]:
         f.append({"kind": "budget", "target": "injection", "lever": "instruction",
                   "msg": f"rendered worst-case injection {b['rendered_worst_case_tokens']} > cap {b['cap']}"})
