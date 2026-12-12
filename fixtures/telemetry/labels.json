@@ -47,5 +47,22 @@
       "polarity": "WIN",
       "trigger_type": "user_approval_ship"
     }
+  ],
+  "cases": [
+    {
+      "text": "great work, merge it",
+      "polarity": "WIN",
+      "split": "held"
+    },
+    {
+      "text": "nice, this works — ship it",
+      "polarity": "WIN",
+      "split": "held"
+    },
+    {
+      "text": "wrong approach, revert this change",
+      "polarity": "FRICTION",
+      "split": "held"
+    }
   ]
 }

@@ -178,12 +178,13 @@ def test_evaluate_rules_benign_phrase_suppresses_friction(cfg):
 
 
 def test_evaluate_rules_held_pool(cfg):
+    base = telemetry_opt.evaluate_rules(cfg, telemetry.load_telemetry_rules(cfg))["held_cases"]
     Store(cfg).put_telemetry_label({
         "window_hash": "held1", "window_text": "perfect work, ship it",
         "true_polarity": "WIN", "split": "held",
     })
     m = telemetry_opt.evaluate_rules(cfg, telemetry.load_telemetry_rules(cfg))
-    assert m["held_cases"] == 1
+    assert m["held_cases"] == base + 1
     assert (m["held_precision"], m["held_recall"], m["held_f1"]) == (1.0, 1.0, 1.0)
 
 
@@ -363,3 +364,18 @@ def test_finalize_respects_edit_budget(cfg, tmp_path):
     ], slug="budget")
     assert [r["status"] for r in res["report"]] == ["applied", "applied", "skipped"]
     assert res["edits_applied"] == 2
+
+
+def test_fixture_corpus_exercises_held_pool(cfg):
+    m = telemetry_opt.evaluate_rules(cfg, telemetry.load_telemetry_rules(cfg))
+    assert m["held_cases"] >= 3
+    assert m["held_precision"] >= 0.9 and m["held_recall"] >= 0.9
+
+
+def test_rejected_edit_is_redacted_at_persistence(cfg):
+    st = Store(cfg)
+    secret = "sk-ant-api03-" + "A" * 40
+    st.put_rejected_edit("skill", "demo", {"op": "add", "text": f"use key {secret}"}, -0.1, f"lint: {secret}")
+    row = st.rejected_edits(pillar="skill", target="demo")[0]
+    assert secret not in json.dumps(row)
+    assert row["edit"]["op"] == "add"
