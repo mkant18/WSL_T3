@@ -583,3 +583,5 @@
 {"id": "use_library_api:s016", "intent": "use_library_api", "label": "neg", "split": "held", "src": "synthetic", "text": "commit and push"}
 {"id": "use_library_api:s017", "intent": "use_library_api", "label": "negated", "split": "tune", "src": "synthetic", "text": "don't use any SDK, call the endpoint directly"}
 {"id": "use_library_api:s018", "intent": "use_library_api", "label": "negated", "split": "tune", "src": "synthetic", "text": "no need to integrate a library"}
+{"id": "ship_git:s017", "intent": "ship_git", "label": "neg", "split": "tune", "src": "synthetic", "text": "Can you help me push notifications to the phone with firebase?"}
+{"id": "ship_git:s018", "intent": "ship_git", "label": "neg", "split": "held", "src": "synthetic", "text": "How do I push updates to the mobile client?"}

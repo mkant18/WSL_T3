@@ -217,7 +217,7 @@ intents:
       The user is asking to find, choose, invoke, chain, or apply installed
       agent skills or asking which skill to use for a task.
     match_patterns:
-      - '\b(use|run|invoke|load|find|pick|apply|trigger|which)\s+(a|an|the|any|my)?\s*skills?\b'
+      - '\b(use|run|invoke|load|find|pick|apply|trigger|which)\s+(?:(?:a|an|the|any|my)\s*)?skills?\b'
       - '\bskill[-_ ]?(route|router|gateway|load)\b'
     exclude_patterns:
       - '\b(create|write|build|author)\s+(a|an)?\s*skill\b'
@@ -339,6 +339,8 @@ intents:
       - '\b(?:open|create|make|raise|submit|file)\s+(?:a\s+|the\s+|an\s+|my\s+)?(?:pr|prs|pull\s+request|merge\s+request)\b'
     exclude_patterns:
       - '\b(?:don''?t|do\s+not|not\s+yet|no\s+need\s+to|not\s+need\s+to|never|hold\s+off\s+on|skip)\s+(?:\w+\s+){0,3}?(?:commit\w*|push\w*|merge\w*|rebase\w*|open|create|pr|ship)\b'
+      - '\b(?:push|merge|commit)(?:es|ed|s)?\s+(?:(?:a|an|the|new|some|my|our|all)\s+)?(?:notifications?|updates?|data|events?|messages?)\b'
+      - '\bpush(?:es|ed)?\s+(?:\w+\s+){0,3}?to\s+(?:the\s+|a\s+|my\s+)?(?:phone|client|device|browser|users?)\b'
       - '\b(?:the|a|an|most\s+recent|last|latest|previous|old|first)\s+(?:commits?|pushes|merges?)\b'
       - '^\s*(?:explain|what|why|how|when|which)\b'
       - '^\s*(?:stop|wait|hold|halt|no|nope|nah)\b'

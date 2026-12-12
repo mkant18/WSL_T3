@@ -307,6 +307,32 @@ def test_review_and_fix_and_ship_git_promoted_to_active():
         assert "ship_git" not in _match(text, rules), text
 
 
+def test_ship_git_ignores_push_or_merge_of_non_git_objects():
+    rules = prompt_shim.load_rules()
+    for text in ("Can you help me push notifications to the phone with firebase?",
+                 "push updates to the mobile client", "push data to the device",
+                 "push events to users", "push a notification to the browser",
+                 "merge events into the analytics table"):
+        assert "ship_git" not in _match(text, rules), text
+    for text in ("push this to origin", "commit and push the changes", "merge the PR"):
+        assert "ship_git" in _match(text, rules), text
+
+
+def test_use_skills_matches_unchanged_and_is_linear_time():
+    import time
+    rules = prompt_shim.load_rules()
+    for text in ("use skills for this", "which skill should I use", "run a skill on it",
+                 "use the skill router", "invoke my skills", "find any skill for CSV",
+                 "load the skill-router", "use skill", "use askills"):
+        assert "use_skills" in _match(text, rules), text
+    for text in ("create a skill for deploys", "use the library api"):
+        assert "use_skills" not in _match(text, rules), text
+    start = time.perf_counter()
+    _match("use" + " " * 20000)
+    _match("use a" + " " * 20000 + "x")
+    assert time.perf_counter() - start < 0.2
+
+
 def test_corpus_gate_per_intent_precision_recall_and_no_negated_fire():
     rules = prompt_shim.load_rules()
     rows = _rows()
