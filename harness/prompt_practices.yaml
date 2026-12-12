@@ -30,11 +30,9 @@ practices:
     enabled: true
     title: Lauren Tan Verification
     instruction: >-
-      Include Lauren Tan-style agentic verification: require a scripted,
-      runnable loop that drives the real surface (CLI/UI/API/runtime) end-to-end
-      as a user would, captures durable proof artifacts (logs/screenshots/state),
-      isolates side effects with clean teardown, and encodes recurring failures
-      into deterministic checks/lints rather than prose rules.
+      Require a scripted, runnable end-to-end loop on the real surface with
+      durable proof (logs/screenshots/state), isolated side effects, and
+      teardown; encode recurring failures as deterministic checks.
     opt_out_patterns:
       - '\b(no|skip|without|omit|drop|don''?t\s+(?:include|add|want|need|use)|do\s+not\s+(?:include|add|want|need|use))\s+(?:lauren\s+tan\s+)?verif(y|ication)\b'
 
