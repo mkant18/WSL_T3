@@ -5,6 +5,8 @@ Copy to tests/ together with fixtures/shim_corpus.jsonl -> fixtures/shim_corpus/
 import copy
 import json
 import re
+import subprocess
+import sys
 import shutil
 from pathlib import Path
 
@@ -37,12 +39,21 @@ def test_worst_case_injection_within_total_budget():
 
 def test_untrimmed_union_and_rendered_worst_case_within_cap():
     rules = prompt_shim.load_rules()
+    cap = rules["max_injected_tokens"]
+    assert cap <= 250
+    for k, p in rules["practices"].items():
+        assert tokens.count(p["instruction"]) <= PRACTICE_MAX, k
+    for iid, intent in rules["intents"].items():
+        if not intent["enabled"]:
+            continue
+        ps = [dict(rules["practices"][k], id=k) for k in intent["practices"] if rules["practices"][k]["enabled"]]
+        assert tokens.count(prompt_shim.render_injection([iid], ps, 10**6)) <= 250, iid
     every = [dict(p, id=k) for k, p in rules["practices"].items() if p.get("enabled", True)]
-    intents = list(rules["intents"])
-    untrimmed = tokens.count(prompt_shim.render_injection(intents, every, 10**6))
-    assert untrimmed <= rules["max_injected_tokens"], untrimmed
-    rendered = prompt_shim.render_injection(intents, every, rules["max_injected_tokens"])
-    assert tokens.count(rendered) <= rules["max_injected_tokens"]
+    rendered = prompt_shim.render_injection(list(rules["intents"]), every, cap)
+    assert tokens.count(rendered) <= cap
+    assert "..." not in rendered
+    for line in (l for l in rendered.splitlines() if l.startswith("- ")):
+        assert any(line == f"- {p['title']}: {p['instruction']}" for p in every), line
 
 
 def test_priority_packing_keeps_higher_priority_whole_and_drops_lower_whole():
@@ -289,3 +300,92 @@ def test_corpus_gate_per_intent_precision_recall_and_no_negated_fire():
             assert c is not None and c["n_pos"] > 0, (scope, iid)
             assert c["precision"] is not None and c["precision"] >= 0.90, (scope, iid, c)
             assert c["recall"] >= 0.60, (scope, iid, c)
+
+
+# ── Phase 4: session dedup, cwd-aware practice, latency & fail-open ──
+
+def _claude_payload(prompt, session_id, cwd=None):
+    body = {"prompt": prompt, "session_id": session_id, "hook_event_name": "UserPromptSubmit"}
+    if cwd is not None:
+        body["cwd"] = cwd
+    return json.dumps(body)
+
+
+def _log_rows(state_dir):
+    p = state_dir / "shim_inject.jsonl"
+    return [json.loads(l) for l in p.read_text().splitlines()] if p.exists() else []
+
+
+def test_session_dedup_injects_once_then_reinjects_on_change_and_cooldown(tmp_path, monkeypatch):
+    monkeypatch.setenv("WSL_T3_STATE_DIR", str(tmp_path))
+    monkeypatch.delenv("WSL_T3_SHIM_NO_LOG", raising=False)
+    db = tmp_path / "sessions.sqlite3"
+    rules = prompt_shim.load_rules()
+    cooldown = rules["session_cooldown_turns"]
+    assert cooldown == 25
+    plan = "create a plan for the migration"
+    prompt_shim.handle_host_payload("claude", _claude_payload(plan, "s1"), rules=rules, offline=True, session_db_path=db)
+    prompt_shim.handle_host_payload("claude", _claude_payload(plan, "s1"), rules=rules, offline=True, session_db_path=db)
+    prompt_shim.handle_host_payload("claude", _claude_payload("write a prompt for the agent", "s1"),
+                                    rules=rules, offline=True, session_db_path=db)
+    rows = _log_rows(tmp_path)
+    assert [r["source"] == "session_dedup" for r in rows] == [False, True, False]
+    assert rows[1]["tokens"] == 0 and rows[1]["practices"] == []
+    assert rows[0]["tokens"] > 0
+    # Cooldown expiry: same intent set re-injects once turn_count - last_inject_turn reaches the cooldown.
+    for _ in range(cooldown):  # turns 1..25 of s2: 1 injects, 2..25 suppressed
+        prompt_shim.handle_host_payload("claude", _claude_payload("write a prompt for the agent", "s2"),
+                                        rules=rules, offline=True, session_db_path=db)
+    rows = [r for r in _log_rows(tmp_path) if r["session_id"] == "s2"]
+    assert [r["source"] == "session_dedup" for r in rows] == [False] + [True] * (cooldown - 1)
+    prompt_shim.handle_host_payload("claude", _claude_payload("write a prompt for the agent", "s2"),
+                                    rules=rules, offline=True, session_db_path=db)
+    assert _log_rows(tmp_path)[-1]["source"] != "session_dedup"
+
+
+def test_session_dedup_fails_open_on_sqlite_error(tmp_path):
+    bad = tmp_path / "not-a-dir" / "x.sqlite3"
+    (tmp_path / "not-a-dir").write_text("file blocks the directory")
+    assert prompt_shim._session_should_inject("s", ["create_plan"], 25, db_path=bad) is True
+
+
+def test_cwd_practice_fires_only_in_wsl_t3_with_matching_intent():
+    rules = prompt_shim.load_rules()
+    text = "create a plan for the migration"
+    title = "WSL_T3 Repo Discipline"
+    for cwd in ("/home/user/dev/wsl_t3", "/home/user/dev/wsl_t3-shim-v2"):
+        res = prompt_shim.evaluate(text, rules=rules, offline=True, mode_override="off", cwd=cwd)
+        assert "wsl_t3_repo_discipline" in res["active_practices"], cwd
+        assert title in res["text"]
+    assert "wsl_t3_repo_discipline" not in prompt_shim.evaluate(
+        text, rules=rules, offline=True, mode_override="off", cwd="/tmp/other")["active_practices"]
+    assert "wsl_t3_repo_discipline" not in prompt_shim.evaluate(
+        text, rules=rules, offline=True, mode_override="off")["active_practices"]
+    quiet = "lunch sounds nice tomorrow at noon"
+    assert prompt_shim.evaluate(quiet, rules=rules, offline=True, mode_override="off",
+                                cwd="/home/user/dev/wsl_t3")["active_practices"] == []
+
+
+def test_evaluate_layer1_average_latency_under_15ms():
+    import time
+    rules = prompt_shim.load_rules()
+    prompt_shim.evaluate("warm up", rules=rules, offline=True, mode_override="off")
+    t0 = time.perf_counter()
+    for _ in range(50):
+        prompt_shim.evaluate("create a plan for the migration and fix the failing bug", rules=rules,
+                             offline=True, mode_override="off", cwd="/home/user/dev/wsl_t3")
+    avg_ms = (time.perf_counter() - t0) * 1000 / 50
+    assert avg_ms < 15, avg_ms
+
+
+def test_cli_subprocess_fail_open_fast(tmp_path):
+    import os
+    import time
+    env = dict(os.environ, WSL_T3_SHIM_NO_LOG="1", WSL_T3_SHIM_CACHE_PATH=str(tmp_path / "c.sqlite3"),
+               WSL_T3_SHIM_OFFLINE="1")
+    t0 = time.perf_counter()
+    out = subprocess.run([sys.executable, "-I", "-m", "wsl_t3.prompt_shim", "--host", "claude", "--offline"],
+                         input=_claude_payload("create a plan for the migration", "s"), capture_output=True,
+                         text=True, env=env, timeout=10)
+    assert out.returncode == 0, out.stderr
+    assert time.perf_counter() - t0 < 3

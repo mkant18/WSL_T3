@@ -152,6 +152,7 @@ def load_rules(path: Path | None = None) -> dict[str, Any]:
             "instruction": str(spec.get("instruction") or "").strip(),
             "opt_out_re": _compile_list(spec.get("opt_out_patterns"), f"practices.{pid}.opt_out_patterns"),
             "opt_out_patterns": list(spec.get("opt_out_patterns") or []),
+            "cwd_re": _compile_list(spec.get("cwd_patterns"), f"practices.{pid}.cwd_patterns"),
         }
 
     intents: dict[str, dict[str, Any]] = {}
@@ -177,6 +178,7 @@ def load_rules(path: Path | None = None) -> dict[str, Any]:
         "path": str(p),
         "hash": hashlib.sha256(raw_text.encode("utf-8")).hexdigest()[:16],
         "max_injected_tokens": int(settings.get("max_injected_tokens", 250)),
+        "session_cooldown_turns": int(settings.get("session_cooldown_turns", 25)),
         "global_opt_out_re": _compile_list(settings.get("global_opt_out_patterns"), "settings.global_opt_out_patterns"),
         "jev": {
             "enabled": bool(jev.get("enabled", True)),
@@ -483,6 +485,53 @@ def classify_jev(
     return {"intents": matched, "probs": probs, "cache": "miss", "degraded": False, "called": True, "reason": "ok", "cost_usd": cost}
 
 
+# ── Session dedup: inject once per session, re-inject on change or cooldown ──
+
+def _session_open(db_path: Path) -> sqlite3.Connection:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path), timeout=1.0)
+    conn.execute("PRAGMA busy_timeout = 1000")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS shim_sessions ("
+        "session_id TEXT PRIMARY KEY, intents_json TEXT, turn_count INTEGER, last_inject_turn INTEGER, ts REAL)"
+    )
+    return conn
+
+
+def _session_should_inject(session_id: str, intents: list[str], cooldown_turns: int, *, db_path: Path | None = None) -> bool:
+    """True when the practices block should be injected this turn. Fail-open: any SQLite error injects."""
+    if not session_id or not intents:
+        return True
+    wanted = sorted(set(intents))
+    try:
+        conn = _session_open(Path(db_path) if db_path else cache_path())
+    except (sqlite3.Error, OSError):
+        return True
+    try:
+        with conn:
+            row = conn.execute(
+                "SELECT intents_json, turn_count, last_inject_turn FROM shim_sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+            turn = (int(row[1]) if row else 0) + 1
+            now = time.time()
+            if row and sorted(set(json.loads(row[0]))) == wanted and (turn - int(row[2])) < cooldown_turns:
+                conn.execute(
+                    "UPDATE shim_sessions SET turn_count = ?, ts = ? WHERE session_id = ?", (turn, now, session_id)
+                )
+                return False
+            conn.execute(
+                "INSERT OR REPLACE INTO shim_sessions(session_id, intents_json, turn_count, last_inject_turn, ts) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (session_id, json.dumps(wanted), turn, turn, now),
+            )
+            return True
+    except (sqlite3.Error, ValueError, TypeError):
+        return True
+    finally:
+        conn.close()
+
+
 # ── Contradiction filtering, rendering, and evaluation ───────────────────────
 
 def filter_opt_outs(prompt: str, practice_ids: list[str], rules: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
@@ -597,6 +646,12 @@ def evaluate(
     cand_pids: list[str] = []
     for iid in all_intents:
         cand_pids.extend(rules["intents"][iid]["practices"])
+    # cwd-scoped practices join only when an intent matched AND the working directory matches their cwd_patterns.
+    if cwd:
+        cand_pids.extend(
+            pid for pid, p in rules["practices"].items()
+            if p["enabled"] and any(rx.search(cwd) for rx in p.get("cwd_re", []))
+        )
 
     active, suppressed = filter_opt_outs(text, cand_pids, rules)
     packed = pack_practices(all_intents, active, rules["max_injected_tokens"])
@@ -639,6 +694,7 @@ def log_injection(host: str, payload: dict[str, Any], prompt: str, res: dict[str
             "turn_sha": hashlib.sha1(prompt.encode("utf-8", "replace")).hexdigest()[:12],
             "source": res["source"],
             "intents": res["intents"],
+            "tokens": int(res.get("tokens") or 0),
             "practices": res["active_practices"],
             "suppressed": res["suppressed_practices"],
             "rules_hash": rules.get("hash", ""),
@@ -669,8 +725,17 @@ def _empty_result(source: str, t0: float) -> dict[str, Any]:
 
 # ── Host adapters ────────────────────────────────────────────────────────────
 
-def handle_host_payload(host: str, raw_stdin: str, *, rules: dict[str, Any] | None = None, offline: bool = False) -> dict[str, Any]:
-    """Adapt host hook stdin JSON to evaluate() and return host-specific stdout JSON."""
+def handle_host_payload(
+    host: str,
+    raw_stdin: str,
+    *,
+    rules: dict[str, Any] | None = None,
+    offline: bool = False,
+    session_db_path: Path | None = None,
+) -> dict[str, Any]:
+    """Adapt host hook stdin JSON to evaluate() and return host-specific stdout JSON.
+
+    Session dedup lives here, not in evaluate(), so evaluate() stays pure. `session_db_path` defaults to the L2 cache DB."""
     host = host.lower()
     raw = (raw_stdin or "").strip()
     if not raw:
@@ -702,7 +767,14 @@ def handle_host_payload(host: str, raw_stdin: str, *, rules: dict[str, Any] | No
 
     if rules is None:
         rules = load_rules()
-    res = evaluate(prompt, rules=rules, offline=offline)
+    cwd = str(payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    res = evaluate(prompt, rules=rules, offline=offline, cwd=cwd)
+    res["injected"] = res["text"]
+    session_id = str(payload.get("session_id") or payload.get("sessionId") or "")
+    if session_id and res["intents"] and res["injected"]:
+        if not _session_should_inject(session_id, res["intents"], int(rules.get("session_cooldown_turns", 25)),
+                                      db_path=session_db_path):
+            res.update(injected="", text="", tokens=0, source="session_dedup", active_practices=[], matched=False)
     text = res["text"]
     if host == "raw":
         return res

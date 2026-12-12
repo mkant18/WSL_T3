@@ -4,7 +4,8 @@
 version: 1
 
 settings:
-  max_injected_tokens: 410
+  max_injected_tokens: 250   # hard invariant: worst-case rendered injection <= 250
+  session_cooldown_turns: 25 # inject once per session; re-inject on intent-set change or after this many turns
   global_opt_out_patterns:
     - '\b(--no-shim|no-shim|skip\s+shim|disable\s+shim)\b'
   jev:
@@ -97,6 +98,14 @@ practices:
     opt_out_patterns:
       - '\b(?:rewrite|refactor|overhaul)\s+(?:the\s+)?(?:whole|entire|everything|all)\b'
       - '\b(?:don''?t|do\s+not)\s+(?:keep\s+it\s+)?(?:minimal|small|surgical)\b'
+
+  wsl_t3_repo_discipline:
+    enabled: true
+    priority: 80
+    title: WSL_T3 Repo Discipline
+    instruction: "In wsl_t3: work on a feature branch (never main), keep runtime deps zero, and prove changes with bash scripts/verify.sh."
+    cwd_patterns:
+      - '(?:^|[\\\\/])wsl_t3(?:$|[\\\\/-])'
 
 intents:
   create_prompt:

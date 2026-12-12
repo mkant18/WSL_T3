@@ -26,7 +26,6 @@ def test_budget_flags_intent_over_cap_and_rendered_overflow():
     r = _rules()
     r["practices"]["delusional_amplifier"]["instruction"] = "word " * 150
     r["practices"]["plan_invariants_and_gate"]["instruction"] = "word " * 150
-    r["max_injected_tokens"] = 250  # pin the cap this fixture was written against
     b = shim_review.budget(r)
     assert "create_plan" in b["over_cap_intents"]
     assert b["untrimmed_worst_case_tokens"] > b["cap"]
@@ -52,6 +51,7 @@ def test_replay_precision_and_negated():
 
 def test_injection_log_has_metadata_only(tmp_path, monkeypatch):
     monkeypatch.setenv("WSL_T3_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("WSL_T3_SHIM_CACHE_PATH", str(tmp_path / "cache.sqlite3"))
     monkeypatch.delenv("WSL_T3_SHIM_NO_LOG")
     secret = "create a plan for the zebra-9981 migration"
     payload = json.dumps({"prompt": secret, "session_id": "abc-123", "hook_event_name": "UserPromptSubmit"})
@@ -100,3 +100,60 @@ def test_review_cli_json(cfg, tmp_path):
 def test_audit_packet_carries_shim_block_within_budget(cfg):
     res = audit.prepare(cfg, days=7, run_sync=False)
     assert "SHIM REVIEW" in res["user"] and res["tokens"]["shim"] <= 200 and res["total"] <= 4000
+
+
+def _ev(sid, tokens=50, turn_sha="x"):
+    return {"session_id": sid, "tokens": tokens, "turn_sha": turn_sha, "source": "yaml"}
+
+
+def test_compliance_rate_counts_only_injected_turns_with_replies():
+    events = [_ev(f"s{i}") for i in range(12)] + [_ev("n", tokens=0)]
+    replies = {f"s{i}": ["Active practices: X\nok"] if i < 9 else ["plain reply"] for i in range(12)}
+    c = shim_review.compliance(events, assistant_replies=replies)
+    assert (c["checked_turns"], c["compliant_turns"], c["rate"]) == (12, 9, 0.75)
+
+
+def test_compliance_finding_only_when_enough_turns_and_low_rate():
+    r = _rules()
+    b = shim_review.budget(r)
+    low = {"checked_turns": 10, "compliant_turns": 5, "rate": 0.5}
+    assert any(x["kind"] == "compliance" for x in shim_review.findings(b, None, None, None, r, low))
+    few = {"checked_turns": 9, "compliant_turns": 0, "rate": 0.0}
+    assert not any(x["kind"] == "compliance" for x in shim_review.findings(b, None, None, None, r, few))
+    ok = {"checked_turns": 20, "compliant_turns": 15, "rate": 0.75}
+    assert not any(x["kind"] == "compliance" for x in shim_review.findings(b, None, None, None, r, ok))
+
+
+def test_compliance_fail_open_without_data(tmp_path):
+    c = shim_review.compliance([_ev("s")], projects_dir=tmp_path / "missing", db_path=tmp_path / "none.sqlite3")
+    assert c == {"checked_turns": 0, "compliant_turns": 0, "rate": None}
+
+
+def test_shadow_intent_scored_without_replay_finding():
+    r = _rules()
+    r["intents"]["ship_git"]["enabled"] = False
+    rows = [
+        {"intent": "ship_git", "label": "pos", "split": "held", "text": "commit and push this change"},
+        {"intent": "ship_git", "label": "neg", "text": "the last commit was fine"},
+        {"intent": "ship_git", "label": "negated", "text": "don't commit yet"},
+    ]
+    rp = shim_review.replay(r, rows)
+    c = rp["intents"]["ship_git"]
+    assert c["shadow"] is True and c["n_pos"] == 1 and c["held_pos"] == 1
+    assert rp["skipped_rows"] == 0 and rp["negated_fired"] == 0
+    assert c["precision"] is not None and c["held_precision"] == 1.0
+    f = shim_review.findings(shim_review.budget(r), rp, None, None, r)
+    assert not any(x["target"] == "ship_git" for x in f)
+    text = shim_review.render_text({"days": 1, "budget": shim_review.budget(r), "replay": rp, "injection": None,
+                                    "compliance": {}, "findings": f})
+    assert "ship_git [shadow]" in text and "held=" in text
+
+
+def test_session_dedup_and_cwd_are_metadata_only_in_log(tmp_path, monkeypatch):
+    monkeypatch.setenv("WSL_T3_STATE_DIR", str(tmp_path))
+    monkeypatch.delenv("WSL_T3_SHIM_NO_LOG", raising=False)
+    payload = json.dumps({"prompt": "create a plan for zebra-9981", "session_id": "abc", "cwd": "/home/u/dev/wsl_t3"})
+    prompt_shim.handle_host_payload("claude", payload, offline=True, session_db_path=tmp_path / "s.sqlite3")
+    row = json.loads((tmp_path / "shim_inject.jsonl").read_text().splitlines()[0])
+    assert "wsl_t3_repo_discipline" in row["practices"] and row["tokens"] > 0
+    assert "zebra" not in json.dumps(row)
