@@ -54,9 +54,9 @@ practices:
     enabled: true
     title: Skill Routing Discipline
     instruction: >-
-      Never guess or invent skill names. Call `skill_route` with the user's
-      intent first, respect `needs_skill: false` and `degraded: true`, and only
-      load a skill via `skill_load` when it clears the routing gate.
+      Never guess skill names. Call `skill_route` with `{task}` first; honor
+      `needs_skill:false` and `degraded:true`; `skill_load` only after it
+      clears the gate.
     opt_out_patterns:
       - '\b(skip|bypass|ignore|without)\s+skill[-_ ]?rout(e|er|ing)\b'
 
