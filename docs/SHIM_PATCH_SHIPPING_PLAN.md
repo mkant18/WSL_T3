@@ -22,12 +22,13 @@ Scope: three edits to `harness/prompt_practices.yaml`, plus the replay fixture a
 ## Steps
 1. **Branch gate (pre-merge).** `bash scripts/verify.sh` exits 0; CI green on the PR.
 2. **Wording spot-check (pre-merge).** `wsl-t3 shim test --offline --mode off "make a plan to speed up the build"` prints the trimmed text and `Active practices` line.
-3. **Merge** with a merge commit (repo convention), then `wsl-t3 sync` so symlinks and caches refresh.
+3. **Merge order:** #36 (shim review + injection log) first so the observation clock starts, then this PR. Use merge commits (repo convention), then `wsl-t3 sync` so symlinks and caches refresh.
 4. **Smoke (post-merge).** `wsl-t3 shim list --json` shows all four practices enabled; a fresh session's first reply begins with the `Active practices:` line.
-5. **Observe (2 weeks).** Weekly `wsl-t3-audit` runs `wsl-t3 shim review`:
-   - `skill_route` invalid-argument errors: expect 14 -> ~0 per 100 sessions (patch 1).
-   - Friction/100 and win/100 for turns with a practice injected vs without (needs `shim_inject.jsonl`; see the logging proposal).
-6. **Rollback triggers.** Any of: `skill_route` errors do not fall; friction/100 rises > 2 points on injected turns versus the prior 2-week window with >= 30 turns; a user report that a trimmed practice stopped being followed. Action: revert the matching commit.
+5. **Observe (2 weeks).** Needs the shim-review PR (#36) merged first, so the hook starts writing `$STATE/shim_inject.jsonl`; weekly `/wsl-t3-audit` then carries a SHIM REVIEW block (`wsl-t3 shim review`):
+   - Per-practice friction/100 and win/100, injected vs not (reported only with >= 5 sessions per side).
+   - Budget lint stays clean (no practice > 40 tokens).
+   - `skill_route` invalid-argument errors (14 in 14 sessions before) are not in the review; re-count them manually from transcripts at the 2-week mark and expect ~0.
+6. **Rollback triggers.** Any of: the review emits an `effect` finding for a practice (friction/100 up >= 2 or win/100 down >= 2, >= 5 sessions per side); `skill_route` invalid-argument errors still occur after 2 weeks; a user report that a trimmed practice stopped being followed. Action: revert the matching commit.
 
 ## Gate
 ```
