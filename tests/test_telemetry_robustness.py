@@ -355,3 +355,60 @@ def test_health_summary_prorates_straddling_sessions(env):
     h = telemetry.health_summary(cfg, st, since_ts=1500.0)
     assert h["turns"] == 50 and h["tool_calls"] == 25 and h["tool_errors"] == 5
     assert telemetry.health_summary(cfg, st, since_ts=500.0)["turns"] == 100
+
+
+# ReDoS regression: redact_secrets runs on every tool result, so a pathological input must never stall sync.
+_REDOS_SNIPPET = r"""
+import sys, time
+from wsl_t3 import telemetry
+cases = {
+    "dash_run": "-" * 200 + "x",
+    "dash_run_flag": "-" * 5000 + " token",
+    "word_dash": "--" + "ab-" * 5000 + "!",
+    "underscore_dash": "--" + "a_-" * 5000,
+    "md_rule_in_prose": ("intro text\n" + "-" * 80 + "\nrow | row\n") * 2000,
+    "begin_no_end": "-----BEGIN PRIVATE KEY-----\n" * 40000,
+    "big_prose": "the quick brown fox token: jumps over " * 30000,
+}
+for name, s in cases.items():
+    t0 = time.time(); telemetry.redact_secrets(s); d = time.time() - t0
+    print(name, round(d, 3)); sys.stdout.flush()
+    if d > 2.0:
+        sys.exit("SLOW " + name)
+"""
+
+
+def test_redact_secrets_no_catastrophic_backtracking():
+    """Dash runs, unmatched BEGIN headers and big prose redact in bounded time (was exponential/quadratic)."""
+    proc = subprocess.run(
+        [sys.executable, "-I", "-c", _REDOS_SNIPPET],
+        capture_output=True, text=True, timeout=60,
+        env={**os.environ, "PYTHONPATH": str(SRC / "src")},
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_redact_secrets_dash_runs_keep_real_flags():
+    r = telemetry.redact_secrets
+    assert "hunter2" not in r("curl ---- --api-key hunter2 --- x")
+    assert "hunter2" not in r("tool --my-api-key=hunter2")
+    assert "--max-tokens 3000" in r("x " + "-" * 40 + " --max-tokens 3000")
+
+
+def test_user_correction_precision_guards():
+    """Pasted specs, handoffs, quoted assistant text and first-person self-doubt are not user corrections."""
+    ok = telemetry._correction_text
+    rx = telemetry._USER_CORRECTION_RE
+    hit = lambda t: bool(rx.search(telemetry._WRONG_INQUIRY_RE.sub(" ", telemetry._BENIGN_PHRASE_RE.sub(" ", ok(t)))))
+    # genuine corrections still fire
+    assert hit("No that cap doesn't make sense. Do not give a cap.")
+    assert hit("That's wrong, revert that please")
+    assert hit("don't touch the config file")
+    # false positives seen in real telemetry
+    assert not hit("Maybe I'm wrong but can you give them to me again")
+    assert not hit("I don't use those plugins and so I don't want to be wasting tokens")
+    assert not hit("Context handoff (full_thread_summary): plan only (do NOT edit product code yet)")
+    assert not hit("Please implement:\n<pasted_content id=\"a\">\nthe E5 claim is wrong\n</pasted_content>")
+    assert not hit("Please implement:\n<pasted_content id=\"a\">\nthe E5 claim is wrong")  # unclosed paste
+    assert not hit("fix ids\n<assistant_citations>my earlier wrong claim</assistant_citations>")
+    assert not hit("This is the spec. " + "wrong " * 400)  # long prompt, not a reaction

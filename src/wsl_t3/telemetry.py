@@ -16,7 +16,7 @@ from .store import Store
 # ---- Secret Redaction (runs BEFORE hashing and BEFORE persisting window_text) ----
 
 _PRIVATE_KEY_RE = re.compile(
-    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]{0,10000}?-----END [A-Z ]*PRIVATE KEY-----"
 )
 # Header (and any base64 body lines that follow) without a matching END line, e.g. a truncated paste.
 # The body is bounded to base64-ish lines (>=10 chars) so prose after a bare header is never swallowed;
@@ -39,13 +39,13 @@ _BEARER_RE = re.compile(r"\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}")
 _SECRET_KEY_WORDS = r"(?:api[_-]?key|secret|token|password|passwd|private[_-]?key|access[_-]?key)"
 # KEY=value, "key": "value", key: value (env files, JSON, YAML); the key name must END in a secret word.
 _ENV_ASSIGN_RE = re.compile(
-    r"([\"']?\b[\w.-]*" + _SECRET_KEY_WORDS + r"[\"']?\s*[:=]\s*)(\"(?:[^\"\\]|\\.)*\"|'[^']*'|[^\s\"']+)",
+    r"([\"']?\b[\w.-]{0,60}" + _SECRET_KEY_WORDS + r"[\"']?\s*[:=]\s*)(\"(?:[^\"\\]|\\.)*\"|'[^']*'|[^\s\"']+)",
     re.I,
 )
 # CLI flags: --token xyz, --password=xyz, --api-key xyz. The flag name must END in a secret word
 # (before = or whitespace), so --max-tokens 3000 / --token-count 5 are not redacted.
 _SECRET_FLAG_RE = re.compile(
-    r"(--(?:[\w-]*[-_])*" + _SECRET_KEY_WORDS + r"(?:=|\s+))(\"[^\"]*\"|'[^']*'|[^\s\"']+)",
+    r"(--(?:[\w-]{0,40}[-_])?" + _SECRET_KEY_WORDS + r"(?:=|\s+))(\"[^\"]*\"|'[^']*'|[^\s\"']+)",
     re.I,
 )
 
@@ -54,7 +54,9 @@ def redact_secrets(text: str) -> str:
     """Redact API keys, tokens, private keys, auth headers, and .env secrets before hashing or storage."""
     if not text:
         return text
-    out = _PRIVATE_KEY_RE.sub("[REDACTED_KEY]", text)
+    # ReDoS guards: the END-bounded pattern is only tried when an END marker exists (an unmatched BEGIN would
+    # otherwise rescan the rest of the text per header), and its body and the flag-name prefix are length-bounded.
+    out = _PRIVATE_KEY_RE.sub("[REDACTED_KEY]", text) if "-----END" in text else text
     out = _PRIVATE_KEY_HEADER_RE.sub("[REDACTED_KEY]", out)
     out = _AUTH_HEADER_RE.sub(r"\1[REDACTED]", out)
     out = _BEARER_RE.sub(r"\1[REDACTED]", out)
@@ -542,6 +544,33 @@ _USER_CORRECTION_RE = re.compile(
     r"undo (?:that|this|the)|don't (?:do that|touch|edit|commit|push|modify|run|use)|"
     r"do not (?:touch|commit|push|edit)|(?:still|that|it(?:'s| is)?|you)\s+broke(?:n)?\b|not what i asked|actually no\b|please don't)"
 )
+# --- user_correction precision guards: only a short, human, first-person reaction to the assistant counts ---
+_PASTED_UNCLOSED_RE = re.compile(r"<pasted_content\b[^>]*>[\s\S]*\Z", re.I)
+_CITATIONS_RE = re.compile(r"<assistant_citations>[\s\S]*?(?:</assistant_citations>|\Z)", re.I)
+_QUOTE_REF_RE = re.compile(r"\[assistant-quote-\d+\]")
+_HANDOFF_RE = re.compile(r"^\s*(?:provider )?context handoff\b", re.I)
+# Self-doubt / statements about the user themself ("maybe I'm wrong", "I don't use X") are not corrections.
+_SELF_REF_RE = re.compile(
+    r"(?i)\b(?:maybe |perhaps )?(?:i|we)(?:'m| am| was| were)? (?:wrong|mistaken)\b|"
+    r"\bmy (?:earlier |own |previous )?(?:wrong|mistake)\b|\b(?:i|we) (?:don't|do not)\b"
+)
+_CORRECTION_MAX_CHARS = 1000
+
+
+def _correction_text(text: str) -> str:
+    """Text eligible for user_correction matching, or '' when the message cannot be a reaction to the assistant:
+    machine handoffs, pasted prompts/specs (long), and quoted assistant excerpts are stripped or skipped."""
+    if not text or _HANDOFF_RE.match(text):
+        return ""
+    s = _PASTED_CONTENT_RE.sub(" ", text)
+    s = _PASTED_UNCLOSED_RE.sub(" ", s)
+    s = _CITATIONS_RE.sub(" ", s)
+    s = _QUOTE_REF_RE.sub(" ", s).strip()
+    if len(s) > _CORRECTION_MAX_CHARS:
+        return ""
+    return _SELF_REF_RE.sub(" ", s)
+
+
 _USER_APPROVAL_RE = re.compile(
     r"(?i)\b(perfect|looks good|lgtm|great(?: job| work)?|ship it|awesome|nailed it|nice work|works great|exactly what i wanted)\b"
 )
@@ -775,7 +804,7 @@ def _process_event(st: Store, cfg: dict, ctx: dict, ts_state: dict, ev: dict) ->
                 extra_tags.append(f"ext:{suf}")
 
         text_for_cls = _PASTED_CONTENT_RE.sub(" ", text)
-        masked = _WRONG_INQUIRY_RE.sub(" ", _BENIGN_PHRASE_RE.sub(" ", text_for_cls))
+        masked = _WRONG_INQUIRY_RE.sub(" ", _BENIGN_PHRASE_RE.sub(" ", _correction_text(text)))
         if _USER_CORRECTION_RE.search(masked):
             ts_state["had_friction_since_win"] = True
             ts_state["pending_win"] = None
