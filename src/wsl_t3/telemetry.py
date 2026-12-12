@@ -1,4 +1,5 @@
 """Tier 1 Telemetry Logger: incremental JSONL parsing, secret redaction, 6-class signal classifier, health summary."""
+import bisect
 from datetime import datetime
 import fnmatch
 import glob
@@ -15,14 +16,15 @@ from .store import Store
 
 # ---- Secret Redaction (runs BEFORE hashing and BEFORE persisting window_text) ----
 
-_PRIVATE_KEY_RE = re.compile(
-    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"
-)
-# Header (and any base64 body lines that follow) without a matching END line, e.g. a truncated paste.
-# The body is bounded to base64-ish lines (>=10 chars) so prose after a bare header is never swallowed;
-# a header with no base64 body is still redacted on its own.
+_PK_BEGIN_RE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
+_PK_END_RE = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
+# Header (and any PEM body lines that follow) without a matching END line, e.g. a truncated paste. Body lines are
+# base64 (>=10 chars, optional indent, LF or CRLF) or RFC 1421 headers (Proc-Type / DEK-Info); prose after a bare
+# header is never swallowed, and a header with no body is still redacted on its own.
 _PRIVATE_KEY_HEADER_RE = re.compile(
-    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[ \t]*\n(?:(?:[A-Za-z0-9+/=]{10,})[ \t]*\n?)+"
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[ \t]*\r?\n"
+    r"(?:[ \t]*(?:(?:Proc-Type|DEK-Info):[^\n]*|[A-Za-z0-9+/=]{10,})[ \t]*\r?\n?"
+    r"|[ \t]*\r?\n(?=[ \t]*[A-Za-z0-9+/=]{10,}))+"
     r"|-----BEGIN [A-Z ]*PRIVATE KEY-----"
 )
 _SECRET_PATTERNS = [
@@ -37,28 +39,85 @@ _SECRET_PATTERNS = [
 _AUTH_HEADER_RE = re.compile(r"(Authorization\s*:\s*(?:Bearer|Basic)\s+)[^\s\"']+")
 _BEARER_RE = re.compile(r"\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}")
 _SECRET_KEY_WORDS = r"(?:api[_-]?key|secret|token|password|passwd|private[_-]?key|access[_-]?key)"
-# KEY=value, "key": "value", key: value (env files, JSON, YAML); the key name must END in a secret word.
-_ENV_ASSIGN_RE = re.compile(
-    r"([\"']?\b[\w.-]*" + _SECRET_KEY_WORDS + r"[\"']?\s*[:=]\s*)(\"(?:[^\"\\]|\\.)*\"|'[^']*'|[^\s\"']+)",
-    re.I,
-)
+_VALUE = r"(\"(?:[^\"\\]|\\.)*\"|'[^']*'|[^\s\"']+)"
+# KEY=value, "key": "value", key: value (env files, JSON, YAML); the key name must END in a secret word. Matching
+# starts at the secret word itself: any name prefix is left untouched by the substitution anyway, and anchoring on
+# the word keeps this linear and leaves no name-length bound for a secret to hide behind.
+_ENV_ASSIGN_RE = re.compile(r"(" + _SECRET_KEY_WORDS + r"[\"']?\s*[:=]\s*)" + _VALUE, re.I)
 # CLI flags: --token xyz, --password=xyz, --api-key xyz. The flag name must END in a secret word
-# (before = or whitespace), so --max-tokens 3000 / --token-count 5 are not redacted.
-_SECRET_FLAG_RE = re.compile(
-    r"(--(?:[\w-]*[-_])*" + _SECRET_KEY_WORDS + r"(?:=|\s+))(\"[^\"]*\"|'[^']*'|[^\s\"']+)",
-    re.I,
-)
+# (before = or whitespace), so --max-tokens 3000 / --token-count 5 are not redacted. The secret word and its
+# separator are found first; _flag_prefix_ok then walks back over the name (see there).
+_FLAG_WORD_RE = re.compile(_SECRET_KEY_WORDS + r"(?:=|\s+)", re.I)
+_FLAG_VALUE_RE = re.compile(r"\"[^\"]*\"|'[^']*'|[^\s\"']+")
+# Backstop: no single redaction pass handles more than this many characters; the tail is dropped (never kept
+# unredacted), cut at whitespace so a secret is not split.
+_REDACT_MAX_CHARS = 2_000_000
+
+
+def _redact_private_keys(text: str) -> str:
+    """Replace BEGIN..END private-key blocks (first END after each BEGIN, any length) in O(n log n)."""
+    if "-----END" not in text:
+        return text
+    ends = [(m.start(), m.end()) for m in _PK_END_RE.finditer(text)]
+    if not ends:
+        return text
+    end_starts = [e[0] for e in ends]
+    out: list[str] = []
+    pos = 0
+    for m in _PK_BEGIN_RE.finditer(text):
+        if m.start() < pos:
+            continue
+        i = bisect.bisect_left(end_starts, m.end())
+        if i == len(ends):
+            break  # no END after this BEGIN, so none after any later BEGIN either
+        out.append(text[pos:m.start()])
+        out.append("[REDACTED_KEY]")
+        pos = ends[i][1]
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _flag_prefix_ok(text: str, i: int) -> bool:
+    """True when the secret word at text[i] is the end of a `--name` flag: `--` directly before it, or `--` followed
+    by name characters ending in `-` or `_`. Walks back over the contiguous [\\w-] run, once per flag."""
+    j = i
+    while j > 0 and (text[j - 1] == "-" or text[j - 1].isalnum() or text[j - 1] == "_"):
+        j -= 1
+    run = text[j:i]
+    return bool(run) and run[-1] in "-_" and "--" in run
+
+
+def _redact_flags(text: str) -> str:
+    out: list[str] = []
+    last = pos = 0
+    while True:
+        m = _FLAG_WORD_RE.search(text, pos)
+        if not m:
+            break
+        if _flag_prefix_ok(text, m.start()):
+            v = _FLAG_VALUE_RE.match(text, m.end())
+            if v:
+                out.append(text[last:m.end()])
+                out.append("[REDACTED]")
+                last = pos = v.end()
+                continue
+        pos = m.end()
+    out.append(text[last:])
+    return "".join(out)
 
 
 def redact_secrets(text: str) -> str:
     """Redact API keys, tokens, private keys, auth headers, and .env secrets before hashing or storage."""
     if not text:
         return text
-    out = _PRIVATE_KEY_RE.sub("[REDACTED_KEY]", text)
+    if len(text) > _REDACT_MAX_CHARS:
+        cut = text.rfind("\n", _REDACT_MAX_CHARS - 4096, _REDACT_MAX_CHARS)
+        text = text[: cut if cut > 0 else _REDACT_MAX_CHARS] + "\n[TRUNCATED]"
+    out = _redact_private_keys(text)
     out = _PRIVATE_KEY_HEADER_RE.sub("[REDACTED_KEY]", out)
     out = _AUTH_HEADER_RE.sub(r"\1[REDACTED]", out)
     out = _BEARER_RE.sub(r"\1[REDACTED]", out)
-    out = _SECRET_FLAG_RE.sub(r"\1[REDACTED]", out)
+    out = _redact_flags(out)
     out = _ENV_ASSIGN_RE.sub(r"\1[REDACTED]", out)
     for pat in _SECRET_PATTERNS:
         out = pat.sub("[REDACTED]", out)
@@ -68,24 +127,55 @@ def redact_secrets(text: str) -> str:
 # ---- Timestamp & Text Cleaning Helpers ----
 
 _CLAUDE_CMD_NAME_RE = re.compile(r"<command-name>/([a-z0-9_-]+)</command-name>", re.I)
+
+class _BlockRE:
+    """Drop-in for `re.compile(open + r"[\\s\\S]*?" + close)` with `.sub`, in linear time. A lazy open..close regex is
+    quadratic when many openers have no closer (each rescans to the end); once one opener finds no closer, no later
+    opener can, so the scan stops."""
+
+    def __init__(self, open_pat: str, close_pat: str, flags: int = 0):
+        self._open = re.compile(open_pat, flags)
+        self._close = re.compile(close_pat, flags)
+
+    def sub(self, repl: str, text: str) -> str:
+        out: list[str] = []
+        pos = 0
+        while True:
+            m = self._open.search(text, pos)
+            if not m:
+                break
+            c = self._close.search(text, m.end())
+            if not c:
+                break
+            out.append(text[pos:m.start()])
+            out.append(repl)
+            pos = c.end()
+        out.append(text[pos:])
+        return "".join(out)
+
+
+def _tag_block(name: str) -> _BlockRE:
+    return _BlockRE(r"<" + re.escape(name) + r">", r"</" + re.escape(name) + r">")
+
+
 _CLAUDE_WRAPPER_RES = [
-    re.compile(r"<system-reminder>[\s\S]*?</system-reminder>"),
-    re.compile(r"<t3_code_instructions>[\s\S]*?</t3_code_instructions>"),
-    re.compile(r"<ADDITIONAL_METADATA>[\s\S]*?</ADDITIONAL_METADATA>"),
-    re.compile(r"<runtime_info>[\s\S]*?</runtime_info>"),
-    re.compile(r"<command-name>[\s\S]*?</command-name>"),
-    re.compile(r"<command-message>[\s\S]*?</command-message>"),
-    re.compile(r"<command-args>[\s\S]*?</command-args>"),
-    re.compile(r"<local-command-stdout>[\s\S]*?</local-command-stdout>"),
-    re.compile(r"<task-notification>[\s\S]*?</task-notification>"),
+    _tag_block("system-reminder"),
+    _tag_block("t3_code_instructions"),
+    _tag_block("ADDITIONAL_METADATA"),
+    _tag_block("runtime_info"),
+    _tag_block("command-name"),
+    _tag_block("command-message"),
+    _tag_block("command-args"),
+    _tag_block("local-command-stdout"),
+    _tag_block("task-notification"),
 ]
 _CODEX_WRAPPER_RES = [
-    re.compile(r"<environment_context>[\s\S]*?</environment_context>"),
-    re.compile(r"<t3_code_instructions>[\s\S]*?</t3_code_instructions>"),
-    re.compile(r"<user_instructions>[\s\S]*?</user_instructions>"),
-    re.compile(r"<permissions instructions>[\s\S]*?</permissions instructions>"),
-    re.compile(r"<task-notification>[\s\S]*?</task-notification>"),
-    re.compile(r"^# AGENTS\.md instructions for[^\n]*\n[\s\S]*?</INSTRUCTIONS>\s*", re.M),
+    _tag_block("environment_context"),
+    _tag_block("t3_code_instructions"),
+    _tag_block("user_instructions"),
+    _tag_block("permissions instructions"),
+    _tag_block("task-notification"),
+    _BlockRE(r"^# AGENTS\.md instructions for[^\n]*\n", r"</INSTRUCTIONS>\s*", re.M),
 ]
 _SYNTHETIC_USER_RE = re.compile(
     r"^\s*(?:"
@@ -97,7 +187,7 @@ _SYNTHETIC_USER_RE = re.compile(
     r")",
     re.I,
 )
-_PASTED_CONTENT_RE = re.compile(r"<pasted_content\b[^>]*>[\s\S]*?</pasted_content>", re.I)
+_PASTED_CONTENT_RE = _BlockRE(r"<pasted_content\b[^>]{0,200}>", r"</pasted_content>", re.I)
 
 
 def _parse_ts(val) -> float:
@@ -542,10 +632,37 @@ _USER_CORRECTION_RE = re.compile(
     r"undo (?:that|this|the)|don't (?:do that|touch|edit|commit|push|modify|run|use)|"
     r"do not (?:touch|commit|push|edit)|(?:still|that|it(?:'s| is)?|you)\s+broke(?:n)?\b|not what i asked|actually no\b|please don't)"
 )
+# --- user_correction precision guards: only a short, human, first-person reaction to the assistant counts ---
+_PASTED_UNCLOSED_RE = re.compile(r"<pasted_content\b[^>]{0,200}>[\s\S]*\Z", re.I)
+_CITATIONS_RE = re.compile(r"<assistant_citations>[\s\S]*?(?:</assistant_citations>|\Z)", re.I)
+_QUOTE_REF_RE = re.compile(r"\[assistant-quote-\d+\]")
+_HANDOFF_RE = re.compile(r"^\s*(?:provider )?context handoff\b", re.I)
+# Self-doubt / statements about the user themself ("maybe I'm wrong", "I don't use X") are not corrections.
+_SELF_REF_RE = re.compile(
+    r"(?i)\b(?:maybe |perhaps )?(?:i|we)(?:'m| am| was| were)? (?:wrong|mistaken)\b|"
+    r"\bmy (?:earlier |own |previous )?(?:wrong|mistake)\b|\b(?:i|we) (?:don't|do not)\b"
+)
+_CORRECTION_MAX_CHARS = 1000
+
+
+def _correction_text(text: str) -> str:
+    """Text eligible for user_correction matching, or '' when the message cannot be a reaction to the assistant:
+    machine handoffs, pasted prompts/specs (long), and quoted assistant excerpts are stripped or skipped."""
+    if not text or _HANDOFF_RE.match(text):
+        return ""
+    s = _PASTED_CONTENT_RE.sub(" ", text)
+    s = _PASTED_UNCLOSED_RE.sub(" ", s)
+    s = _CITATIONS_RE.sub(" ", s)
+    s = _QUOTE_REF_RE.sub(" ", s).strip()
+    if len(s) > _CORRECTION_MAX_CHARS:
+        return ""
+    return _SELF_REF_RE.sub(" ", s)
+
+
 _USER_APPROVAL_RE = re.compile(
     r"(?i)\b(perfect|looks good|lgtm|great(?: job| work)?|ship it|awesome|nailed it|nice work|works great|exactly what i wanted)\b"
 )
-_HUMAN_SHIP_INTENT_RE = re.compile(r"(?i)\b(?:push|commit|ship it|open\b.*\bpr|create\b.*\bpr)\b")
+_HUMAN_SHIP_INTENT_RE = re.compile(r"(?i)\b(?:push|commit|ship it|open\b.{0,200}\bpr|create\b.{0,200}\bpr)\b")
 
 
 _ERR_LINE_RE = re.compile(r"(?i)error|exception|fail|fatal|denied|not found|no such|cannot|can't|assert|invalid|refused|timed? ?out")
@@ -775,7 +892,7 @@ def _process_event(st: Store, cfg: dict, ctx: dict, ts_state: dict, ev: dict) ->
                 extra_tags.append(f"ext:{suf}")
 
         text_for_cls = _PASTED_CONTENT_RE.sub(" ", text)
-        masked = _WRONG_INQUIRY_RE.sub(" ", _BENIGN_PHRASE_RE.sub(" ", text_for_cls))
+        masked = _WRONG_INQUIRY_RE.sub(" ", _BENIGN_PHRASE_RE.sub(" ", _correction_text(text)))
         if _USER_CORRECTION_RE.search(masked):
             ts_state["had_friction_since_win"] = True
             ts_state["pending_win"] = None
