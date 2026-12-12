@@ -20,9 +20,8 @@ practices:
     enabled: true
     title: Delusional Amplifier
     instruction: >-
-      Make the target delusional-by-default: name the single timid axis (speed,
-      token floor, simplicity, ergonomics, or reliability), re-aim it 10x-100x
-      without feature bloat, and lock 1-3 hard invariants.
+      Name the one timid axis (speed, tokens, simplicity, ergonomics,
+      reliability); re-aim 10x-100x, no bloat; lock 1-3 invariants.
     opt_out_patterns:
       - '\b(no|not|non[- ]?|don''?t|do\s+not|skip|without|avoid|drop)\s+(?:(?:want|need|make|making)\s+(?:it\s+|this\s+|the\s+prompt\s+)?(?:to\s+)?)?(?:be\s+)?delusional\b'
       - '\b(keep\s+it\s+simple|conservative|minimal\s+scope\s+only)\b'
@@ -31,11 +30,9 @@ practices:
     enabled: true
     title: Lauren Tan Verification
     instruction: >-
-      Include Lauren Tan-style agentic verification: require a scripted,
-      runnable loop that drives the real surface (CLI/UI/API/runtime) end-to-end
-      as a user would, captures durable proof artifacts (logs/screenshots/state),
-      isolates side effects with clean teardown, and encodes recurring failures
-      into deterministic checks/lints rather than prose rules.
+      Require a scripted, runnable end-to-end loop on the real surface with
+      durable proof (logs/screenshots/state), isolated side effects, and
+      teardown; encode recurring failures as deterministic checks.
     opt_out_patterns:
       - '\b(no|skip|without|omit|drop|don''?t\s+(?:include|add|want|need|use)|do\s+not\s+(?:include|add|want|need|use))\s+(?:lauren\s+tan\s+)?verif(y|ication)\b'
 
@@ -54,9 +51,9 @@ practices:
     enabled: true
     title: Skill Routing Discipline
     instruction: >-
-      Never guess or invent skill names. Call `skill_route` with the user's
-      intent first, respect `needs_skill: false` and `degraded: true`, and only
-      load a skill via `skill_load` when it clears the routing gate.
+      Never guess skill names. Call `skill_route` with `{task}` first; honor
+      `needs_skill:false` and `degraded:true`; `skill_load` only after it
+      clears the gate.
     opt_out_patterns:
       - '\b(skip|bypass|ignore|without)\s+skill[-_ ]?rout(e|er|ing)\b'
 

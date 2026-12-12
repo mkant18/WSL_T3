@@ -1,0 +1,326 @@
+{"id": "ship_git:0000", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Go <w> and do that, and then push <w> <w>"}
+{"id": "ship_git:0001", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "<w> commit and push"}
+{"id": "ship_git:0002", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Commit and push"}
+{"id": "ship_git:0003", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Please review <w> on this repo, fix any issues"}
+{"id": "ship_git:0004", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Commit and push to main please. <w>"}
+{"id": "ship_git:0005", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Okay please commit and then <w> going to run"}
+{"id": "ship_git:0006", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "<w> in this session. <w> able to push the entire thing <w> <w> and"}
+{"id": "ship_git:0007", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "to that <w> issue). <w> Otherwise just commit and push what <w> got."}
+{"id": "ship_git:0008", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "available. Is it possible we need <w> push and then <w>"}
+{"id": "ship_git:0009", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Merge the hooks. Then please give <w>"}
+{"id": "ship_git:0010", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Access the most recent commit which <w> include a plan to"}
+{"id": "ship_git:0011", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "<w> please commit and push"}
+{"id": "ship_git:0012", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "<w> <w> Actually before you start on PR <w> <w> see if <w> a"}
+{"id": "ship_git:0013", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Please review PR <w> and <w> and then <w>"}
+{"id": "ship_git:0014", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Please review the <w> push and <w> that they did exactly"}
+{"id": "ship_git:0015", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "I <w> the commit and push. I <w> think that"}
+{"id": "ship_git:0016", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Ok <w> please commit this, and give me <w> prompt"}
+{"id": "ship_git:0017", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Yes please, apply them all, merge <w> then run the apply pattern"}
+{"id": "ship_git:0018", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "<w> and commit please"}
+{"id": "ship_git:0019", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "and fix any <w> with the open PR, PR number <w>"}
+{"id": "ship_git:0020", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Please commit and push"}
+{"id": "ship_git:0021", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Commit and push please"}
+{"id": "ship_git:0022", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Please review and fix issues with <w> <w> and merge to main"}
+{"id": "ship_git:0023", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "<w> <w> Fix the <w> <w> on PR <w> <w> <w> <w> <w> <w>"}
+{"id": "ship_git:0024", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Merge the open PR in this <w>"}
+{"id": "ship_git:0025", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "just <w> to <w> as a <w> PR, <w> the <w> and create a"}
+{"id": "ship_git:0026", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Ok, so can you commit and <w> it <w> [Review comment:"}
+{"id": "ship_git:0027", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Please review <w> <w> and <w> and"}
+{"id": "ship_git:0028", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "<w> I just <w> the PR <w>"}
+{"id": "ship_git:0029", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Yes, please commit then and push <w> then continue"}
+{"id": "ship_git:0030", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "<w> make this the new <w> really merge the two <w> <w> them, and"}
+{"id": "ship_git:0031", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "<w> now do the rest, and then <w> and give me a prompt for"}
+{"id": "ship_git:0032", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "branch, with missing tests, and then <w> merge"}
+{"id": "ship_git:0033", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Can you please review, fix, and <w> merge all open <w> into main"}
+{"id": "ship_git:0034", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "<w> that you <w> think we should merge, use a <w> <w> to fix"}
+{"id": "ship_git:0035", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Ok, now merge <w>"}
+{"id": "ship_git:0036", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Ok, and now please merge <w> into main, and then close"}
+{"id": "ship_git:0037", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "way to test this? After testing, <w> push to main"}
+{"id": "ship_git:0038", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Yes, please do that through the <w> push to <w> as a PR, start"}
+{"id": "ship_git:0039", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "<w> of what changed by <w> a commit"}
+{"id": "ship_git:0040", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Create a PR for both open <w> and merge"}
+{"id": "ship_git:0041", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Commit and push the plan please"}
+{"id": "ship_git:0042", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "<w> please commit and push, and open <w> PR"}
+{"id": "ship_git:0043", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Commit and Push, and open a <w>"}
+{"id": "ship_git:0044", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Please review the open PR, and <w> any issues with it."}
+{"id": "ship_git:0045", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Ok, push, and then give me <w> prompt"}
+{"id": "ship_git:0046", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Please fix any issues with this <w> then <w> out more tests to"}
+{"id": "ship_git:0047", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "<w> please commit and print to <w> a prompt"}
+{"id": "ship_git:0048", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Yes, add one. <w> Fix, and then push"}
+{"id": "ship_git:0049", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "<w> so can I merge?"}
+{"id": "ship_git:0050", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Yes, please build it out, and <w> commit the build plan to the <w>"}
+{"id": "ship_git:0051", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Yes, commit and push"}
+{"id": "ship_git:0052", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Please commit this plan, then <w> for <w>"}
+{"id": "ship_git:0053", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Commit Phase <w> and then <w> to"}
+{"id": "ship_git:0054", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "an <w> system based on our <w> PR (most recent PR). Take what <w>"}
+{"id": "ship_git:0055", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Ok, so can you commit and <w> it <w> <w> <w>"}
+{"id": "ship_git:0056", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Ok, please create a PR and <w> merge it to main"}
+{"id": "ship_git:0057", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Ok <w> commit the plan, and give me <w>"}
+{"id": "ship_git:0058", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Please merge this branch into main."}
+{"id": "ship_git:0059", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "Ok, please do that, then commit <w> changes and push"}
+{"id": "ship_git:0060", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "I want you to go <w> and push the entire thing and <w> commit"}
+{"id": "ship_git:0061", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "with the <w> <w> <w> open a PR. Instead create a <w> and then"}
+{"id": "ship_git:0062", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "<w> I will give you the <w> commit and <w> for <w>"}
+{"id": "ship_git:0063", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "Stop and commit and push please"}
+{"id": "ship_git:0064", "intent": "ship_git", "label": "neg", "src": "real", "split": "tune", "text": "No, please commit and push this <w> and <w>"}
+{"id": "ship_git:0065", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "Stop, commit, and push to main"}
+{"id": "ship_git:0066", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "fix all the <w> with the two <w>"}
+{"id": "ship_git:0067", "intent": "ship_git", "label": "neg", "src": "real", "split": "tune", "text": "has already been done, then <w> do PR number <w> Then we should actually"}
+{"id": "ship_git:0068", "intent": "ship_git", "label": "neg", "src": "real", "split": "tune", "text": "<w> the <w> as a given. <w> Merge the branch in before we <w>"}
+{"id": "ship_git:0069", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "though? <w> <w> <w> <w> <w> <w> <w> <w> <w>"}
+{"id": "ship_git:0070", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "Return a <w> <w> with: <w> **PR Title** <w> <w> language) <w> **Diff Summary**"}
+{"id": "ship_git:0071", "intent": "ship_git", "label": "neg", "src": "real", "split": "tune", "text": "and <w> <w> <w> <w> <w> <w>"}
+{"id": "ship_git:0072", "intent": "ship_git", "label": "neg", "src": "real", "split": "tune", "text": "Continue please"}
+{"id": "ship_git:0073", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "The notes folder should now contain <w>"}
+{"id": "ship_git:0074", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "<w> with exactly: <w>"}
+{"id": "ship_git:0075", "intent": "ship_git", "label": "neg", "src": "real", "split": "tune", "text": "Please plan a run where a <w>"}
+{"id": "ship_git:0076", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "<w> <w> Okay <w> good with the"}
+{"id": "ship_git:0077", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "What is <w> these <w> errors from"}
+{"id": "ship_git:0078", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "Go <w> and do the <w> val"}
+{"id": "ship_git:0079", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "The <w> machine appears to be open"}
+{"id": "ship_git:0080", "intent": "ship_git", "label": "pos", "src": "synthetic", "split": "tune", "text": "please commit and push this"}
+{"id": "ship_git:0081", "intent": "ship_git", "label": "pos", "src": "synthetic", "split": "tune", "text": "commit it and open a PR"}
+{"id": "ship_git:0082", "intent": "ship_git", "label": "pos", "src": "synthetic", "split": "tune", "text": "push to the feature branch then merge"}
+{"id": "ship_git:0083", "intent": "ship_git", "label": "pos", "src": "synthetic", "split": "tune", "text": "create a pull request for this"}
+{"id": "ship_git:0084", "intent": "ship_git", "label": "negated", "src": "synthetic", "split": "tune", "text": "don't commit or push anything yet"}
+{"id": "ship_git:0085", "intent": "ship_git", "label": "negated", "src": "synthetic", "split": "tune", "text": "do not push to main"}
+{"id": "ship_git:0086", "intent": "ship_git", "label": "negated", "src": "synthetic", "split": "tune", "text": "never commit without asking me first"}
+{"id": "ship_git:0087", "intent": "ship_git", "label": "neg", "src": "synthetic", "split": "tune", "text": "explain how git commit and push differ"}
+{"id": "ship_git:0088", "intent": "ship_git", "label": "neg", "src": "synthetic", "split": "tune", "text": "what does a merge conflict mean"}
+{"id": "delegate_subagents:0089", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "held", "text": "<w> Code: the agent in <w> <w> <w> <w> this"}
+{"id": "delegate_subagents:0090", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "held", "text": "repo, fix any issues by <w> <w> <w> and then merge to main"}
+{"id": "delegate_subagents:0091", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "held", "text": "After I <w> I want the <w> <w> to create a plan for how"}
+{"id": "delegate_subagents:0092", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "held", "text": "this plan: And do it with <w> <w> <w> as the <w>"}
+{"id": "delegate_subagents:0093", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "tune", "text": "for <w> it. Then, have an <w> <w> review the plan."}
+{"id": "delegate_subagents:0094", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "held", "text": "<w> and <w> and then <w> <w> <w> to fix and issues. Have an"}
+{"id": "delegate_subagents:0095", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "held", "text": "<w> plan to: <w> Have an <w> <w> <w> a series of <w> and"}
+{"id": "delegate_subagents:0096", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "held", "text": "<w> main session running <w> and <w> <w>"}
+{"id": "delegate_subagents:0097", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "tune", "text": "<w> a series of <w> and <w> <w> to review and fix any <w>"}
+{"id": "delegate_subagents:0098", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "held", "text": "<w> val and <w> <w> using <w> <w>"}
+{"id": "delegate_subagents:0099", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "held", "text": "Ok, <w> <w> to fix all the <w> with"}
+{"id": "delegate_subagents:0100", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "held", "text": "review <w> <w> and <w> and <w> <w> running <w> to fix any issues"}
+{"id": "delegate_subagents:0101", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "held", "text": "new <w> and have it also <w> <w> running the <w> model to <w>"}
+{"id": "delegate_subagents:0102", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "tune", "text": "all open <w> and <w> and use <w> running <w> to write the <w>"}
+{"id": "delegate_subagents:0103", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "tune", "text": "think we should merge, use a <w> <w> to fix <w> and then do"}
+{"id": "delegate_subagents:0104", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "tune", "text": "own model on <w> <w> AND <w> <w> on <w> <w>"}
+{"id": "delegate_subagents:0105", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "tune", "text": "Please do the same with the <w> <w> (split across <w> <w>"}
+{"id": "delegate_subagents:0106", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "held", "text": "In doing this, please use <w> <w> to <w> and <w> the cost"}
+{"id": "delegate_subagents:0107", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "held", "text": "<w> to <w> <w> using <w> <w> (ignore <w> Rule <w>"}
+{"id": "delegate_subagents:0108", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "tune", "text": "to it with the <w> model as <w>"}
+{"id": "delegate_subagents:0109", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "tune", "text": "Please now <w> <w> <w> to implement this plan."}
+{"id": "delegate_subagents:0110", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "tune", "text": "new system, and <w> with an <w> <w> that this system <w> whenever a"}
+{"id": "delegate_subagents:0111", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "tune", "text": "run where a <w> <w> session <w> <w> running <w> to do a <w>"}
+{"id": "delegate_subagents:0112", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "held", "text": "Please <w> <w> <w> in implementing: <w> [docs <w> <w>"}
+{"id": "delegate_subagents:0113", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "held", "text": "to finish, using <w> and <w> as <w> for <w> <w> tasks"}
+{"id": "delegate_subagents:0114", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "held", "text": "this task done with <w> and <w> <w>"}
+{"id": "delegate_subagents:0115", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "held", "text": "But only <w> for <w>"}
+{"id": "delegate_subagents:0116", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "tune", "text": "implement this plan: Do it with <w> <w> <w> In doing so, be <w>"}
+{"id": "delegate_subagents:0117", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "held", "text": "But only use <w> <w> for <w>"}
+{"id": "delegate_subagents:0118", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "tune", "text": "Please <w> <w> <w> <w> <w> <w> to finish the work that we"}
+{"id": "delegate_subagents:0119", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "held", "text": "for <w> and then you will <w> <w> to implement"}
+{"id": "delegate_subagents:0120", "intent": "delegate_subagents", "label": "pos", "src": "real", "split": "held", "text": "<w> <w> <w> and <w> and <w> <w> through the plan"}
+{"id": "delegate_subagents:0121", "intent": "delegate_subagents", "label": "neg", "src": "real", "split": "held", "text": "your work, and then <w> <w> <w> agents to use the skill to <w>"}
+{"id": "delegate_subagents:0122", "intent": "delegate_subagents", "label": "neg", "src": "real", "split": "held", "text": "session to run the implementation plan <w> <w>"}
+{"id": "delegate_subagents:0123", "intent": "delegate_subagents", "label": "neg", "src": "real", "split": "tune", "text": "process <w> this <w> please), using <w> <w> to do so. <w> <w> limited"}
+{"id": "delegate_subagents:0124", "intent": "delegate_subagents", "label": "neg", "src": "real", "split": "held", "text": "plan and then have <w> as a <w> review that plan and have them"}
+{"id": "delegate_subagents:0125", "intent": "delegate_subagents", "label": "neg", "src": "real", "split": "tune", "text": "a run at Pass <w> with <w> <w>"}
+{"id": "delegate_subagents:0126", "intent": "delegate_subagents", "label": "neg", "src": "real", "split": "held", "text": "please <w> the <w> <w> <w> <w>"}
+{"id": "delegate_subagents:0127", "intent": "delegate_subagents", "label": "neg", "src": "real", "split": "held", "text": "session to <w> <w> <w> and <w> agents in implementing the plan."}
+{"id": "delegate_subagents:0128", "intent": "delegate_subagents", "label": "neg", "src": "real", "split": "tune", "text": "if you <w> <w> \"suffix\": <w> All <w> were <w> <w> <w> <w> <w>"}
+{"id": "delegate_subagents:0129", "intent": "delegate_subagents", "label": "neg", "src": "real", "split": "held", "text": "the <w> skill across ALL of my agents."}
+{"id": "delegate_subagents:0130", "intent": "delegate_subagents", "label": "neg", "src": "real", "split": "tune", "text": "make a <w> please. <w> <w> <w> <w> <w> <w>"}
+{"id": "delegate_subagents:0131", "intent": "delegate_subagents", "label": "neg", "src": "real", "split": "tune", "text": "so <w> is fixed? <w> <w> <w>"}
+{"id": "delegate_subagents:0132", "intent": "delegate_subagents", "label": "neg", "src": "real", "split": "held", "text": "ensure that this <w> DOES NOT REQUIRE AGENTS OR MODEL <w>"}
+{"id": "delegate_subagents:0133", "intent": "delegate_subagents", "label": "neg", "src": "real", "split": "tune", "text": "ensure that this <w> DOES NOT REQUIRE AGENTS OR MODEL <w> <w> The following"}
+{"id": "delegate_subagents:0134", "intent": "delegate_subagents", "label": "neg", "src": "real", "split": "tune", "text": "<w> <w> <w>"}
+{"id": "delegate_subagents:0135", "intent": "delegate_subagents", "label": "neg", "src": "real", "split": "tune", "text": "<w> it up as a sort of <w> <w> that will run side by"}
+{"id": "delegate_subagents:0136", "intent": "delegate_subagents", "label": "neg", "src": "real", "split": "tune", "text": "Continue please"}
+{"id": "delegate_subagents:0137", "intent": "delegate_subagents", "label": "neg", "src": "real", "split": "tune", "text": "Ok, what about tokens saved of <w>"}
+{"id": "delegate_subagents:0138", "intent": "delegate_subagents", "label": "neg", "src": "real", "split": "held", "text": "Are they <w>"}
+{"id": "delegate_subagents:0139", "intent": "delegate_subagents", "label": "neg", "src": "real", "split": "held", "text": "<w> Sure. <w> No, keep both. <w>"}
+{"id": "delegate_subagents:0140", "intent": "delegate_subagents", "label": "neg", "src": "real", "split": "held", "text": "Commit and push the plan please"}
+{"id": "delegate_subagents:0141", "intent": "delegate_subagents", "label": "neg", "src": "real", "split": "held", "text": "We just <w> had a <w> that"}
+{"id": "delegate_subagents:0142", "intent": "delegate_subagents", "label": "neg", "src": "real", "split": "tune", "text": "Can you <w> that we then actually"}
+{"id": "delegate_subagents:0143", "intent": "delegate_subagents", "label": "neg", "src": "real", "split": "tune", "text": "a"}
+{"id": "delegate_subagents:0144", "intent": "delegate_subagents", "label": "pos", "src": "synthetic", "split": "tune", "text": "use sub agents to do this in parallel"}
+{"id": "delegate_subagents:0145", "intent": "delegate_subagents", "label": "pos", "src": "synthetic", "split": "tune", "text": "spawn subagents for each file"}
+{"id": "delegate_subagents:0146", "intent": "delegate_subagents", "label": "pos", "src": "synthetic", "split": "tune", "text": "run three sub agents for the review"}
+{"id": "delegate_subagents:0147", "intent": "delegate_subagents", "label": "pos", "src": "synthetic", "split": "tune", "text": "fan out agents to check each module"}
+{"id": "delegate_subagents:0148", "intent": "delegate_subagents", "label": "negated", "src": "synthetic", "split": "tune", "text": "don't use sub agents for this"}
+{"id": "delegate_subagents:0149", "intent": "delegate_subagents", "label": "negated", "src": "synthetic", "split": "tune", "text": "do not spawn sub agents"}
+{"id": "delegate_subagents:0150", "intent": "delegate_subagents", "label": "negated", "src": "synthetic", "split": "tune", "text": "no subagents please"}
+{"id": "delegate_subagents:0151", "intent": "delegate_subagents", "label": "neg", "src": "synthetic", "split": "tune", "text": "explain what a sub agent is"}
+{"id": "delegate_subagents:0152", "intent": "delegate_subagents", "label": "neg", "src": "synthetic", "split": "tune", "text": "list the agents installed"}
+{"id": "review_and_fix:0153", "intent": "review_and_fix", "label": "pos", "src": "real", "split": "held", "text": "Please review <w> on this repo, fix any"}
+{"id": "review_and_fix:0154", "intent": "review_and_fix", "label": "pos", "src": "real", "split": "held", "text": "Please review PR <w> and <w> and then"}
+{"id": "review_and_fix:0155", "intent": "review_and_fix", "label": "pos", "src": "real", "split": "tune", "text": "series of <w> and <w> <w> to review and fix any <w> with the"}
+{"id": "review_and_fix:0156", "intent": "review_and_fix", "label": "pos", "src": "real", "split": "held", "text": "Please review and fix issues with <w> <w>"}
+{"id": "review_and_fix:0157", "intent": "review_and_fix", "label": "pos", "src": "real", "split": "held", "text": "Please review <w> <w> and <w> and <w>"}
+{"id": "review_and_fix:0158", "intent": "review_and_fix", "label": "pos", "src": "real", "split": "tune", "text": "Can you please review, fix, and <w> merge all open"}
+{"id": "review_and_fix:0159", "intent": "review_and_fix", "label": "pos", "src": "real", "split": "held", "text": "Please review the open PR, and <w> any"}
+{"id": "review_and_fix:0160", "intent": "review_and_fix", "label": "pos", "src": "real", "split": "tune", "text": "Review this plan, find and <w> <w>"}
+{"id": "review_and_fix:0161", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "held", "text": "and then have <w> as a <w> review that plan and have them <w>"}
+{"id": "review_and_fix:0162", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "tune", "text": "<w> it. Then, have an <w> <w> review the plan."}
+{"id": "review_and_fix:0163", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "held", "text": "Ok, <w> <w> to fix all the"}
+{"id": "review_and_fix:0164", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "tune", "text": "Please fix any issues with this <w>"}
+{"id": "review_and_fix:0165", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "tune", "text": "a prompt for a new session <w> review the PR <w>"}
+{"id": "review_and_fix:0166", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "held", "text": "skill to run another attempt, and <w> review their work with an <w> <w>"}
+{"id": "review_and_fix:0167", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "held", "text": "URL, branch names, failing <w> and attached review <w> <w> from the pull request"}
+{"id": "review_and_fix:0168", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "held", "text": "<w> and then <w> have another session review it"}
+{"id": "review_and_fix:0169", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "tune", "text": "another session to check your work <w> review it (the prompt must be <w>"}
+{"id": "review_and_fix:0170", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "tune", "text": "a log with a section for <w> review.\" <w> if <w> <w> that the"}
+{"id": "review_and_fix:0171", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "tune", "text": "it. Then, once that is done <w> review the Pass <w> for <w>"}
+{"id": "review_and_fix:0172", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "held", "text": "<w> <w> <w> <w> <w> <w> <w> <w> <w> <w> <w> <w> <w> I"}
+{"id": "review_and_fix:0173", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "held", "text": "Please review the repo, <w> to make <w>"}
+{"id": "review_and_fix:0174", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "tune", "text": "<w> You can also use <w> to review."}
+{"id": "review_and_fix:0175", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "tune", "text": "Ok, do another review pass with <w> before you <w>"}
+{"id": "review_and_fix:0176", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "held", "text": "message, not the user.] Act as <w> review <w> for this task. Inspect the"}
+{"id": "review_and_fix:0177", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "tune", "text": "Please review this implementation plan, and <w> changes"}
+{"id": "review_and_fix:0178", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "held", "text": "<w> this <w> Rule <w> is not"}
+{"id": "review_and_fix:0179", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "held", "text": "Please try again"}
+{"id": "review_and_fix:0180", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "held", "text": "Read and <w> me the first <w>"}
+{"id": "review_and_fix:0181", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "tune", "text": "Okay <w> <w> <w> <w> that this"}
+{"id": "review_and_fix:0182", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "held", "text": "Can you <w> make a <w> of"}
+{"id": "review_and_fix:0183", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "tune", "text": "Can you <w> that the <w> is"}
+{"id": "review_and_fix:0184", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "tune", "text": "Please plan a run where a <w>"}
+{"id": "review_and_fix:0185", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "held", "text": "<w> Sure. <w> No, keep both. <w>"}
+{"id": "review_and_fix:0186", "intent": "review_and_fix", "label": "pos", "src": "synthetic", "split": "tune", "text": "review the code and fix any issues"}
+{"id": "review_and_fix:0187", "intent": "review_and_fix", "label": "pos", "src": "synthetic", "split": "tune", "text": "please review this diff and fix all the bugs"}
+{"id": "review_and_fix:0188", "intent": "review_and_fix", "label": "pos", "src": "synthetic", "split": "tune", "text": "review my changes then fix the problems"}
+{"id": "review_and_fix:0189", "intent": "review_and_fix", "label": "pos", "src": "synthetic", "split": "tune", "text": "review this branch and fix any findings"}
+{"id": "review_and_fix:0190", "intent": "review_and_fix", "label": "negated", "src": "synthetic", "split": "tune", "text": "don't review this yet"}
+{"id": "review_and_fix:0191", "intent": "review_and_fix", "label": "negated", "src": "synthetic", "split": "tune", "text": "no need to review the code"}
+{"id": "review_and_fix:0192", "intent": "review_and_fix", "label": "neg", "src": "synthetic", "split": "tune", "text": "review pr comments from the bot"}
+{"id": "review_and_fix:0193", "intent": "review_and_fix", "label": "neg", "src": "synthetic", "split": "tune", "text": "what is a code review"}
+{"id": "review_and_fix:0194", "intent": "review_and_fix", "label": "neg", "src": "synthetic", "split": "tune", "text": "summarize the diff only"}
+{"id": "new_session_handoff:0195", "intent": "new_session_handoff", "label": "pos", "src": "real", "split": "held", "text": "Please find both of these <w> <w>"}
+{"id": "new_session_handoff:0196", "intent": "new_session_handoff", "label": "pos", "src": "real", "split": "held", "text": "<w> that whenever I run a <w> session in <w> I get this <w>"}
+{"id": "new_session_handoff:0197", "intent": "new_session_handoff", "label": "pos", "src": "real", "split": "held", "text": "a prompt that will have a <w> session <w> and <w> <w> Also make"}
+{"id": "new_session_handoff:0198", "intent": "new_session_handoff", "label": "pos", "src": "real", "split": "held", "text": "the problem, and then <w> the new session to create a <w> for how"}
+{"id": "new_session_handoff:0199", "intent": "new_session_handoff", "label": "pos", "src": "real", "split": "tune", "text": "a prompt that will have a <w> session <w> a <w> plan for a"}
+{"id": "new_session_handoff:0200", "intent": "new_session_handoff", "label": "pos", "src": "real", "split": "tune", "text": "a prompt to have a new <w> session plan out a run at <w>"}
+{"id": "new_session_handoff:0201", "intent": "new_session_handoff", "label": "pos", "src": "real", "split": "tune", "text": "to <w> a prompt for a new session <w> review the PR <w>"}
+{"id": "new_session_handoff:0202", "intent": "new_session_handoff", "label": "pos", "src": "real", "split": "held", "text": "an <w> model. Can you <w> and <w> the main session?"}
+{"id": "new_session_handoff:0203", "intent": "new_session_handoff", "label": "pos", "src": "real", "split": "held", "text": "<w> that whenever I run a <w> session in <w> I get this <w>"}
+{"id": "new_session_handoff:0204", "intent": "new_session_handoff", "label": "pos", "src": "real", "split": "held", "text": "me a prompt to have a <w> session <w> a repository (not this one),"}
+{"id": "new_session_handoff:0205", "intent": "new_session_handoff", "label": "pos", "src": "real", "split": "held", "text": "give me a prompt for a <w> session to <w> <w> <w> and <w>"}
+{"id": "new_session_handoff:0206", "intent": "new_session_handoff", "label": "pos", "src": "real", "split": "held", "text": "Give me a prompt for a <w> session to implement the plan"}
+{"id": "new_session_handoff:0207", "intent": "new_session_handoff", "label": "neg", "src": "real", "split": "held", "text": "Give me a prompt for a <w> session to run the implementation plan <w>"}
+{"id": "new_session_handoff:0208", "intent": "new_session_handoff", "label": "neg", "src": "real", "split": "held", "text": "able to use the <w> in this session. <w> able to push the entire"}
+{"id": "new_session_handoff:0209", "intent": "new_session_handoff", "label": "neg", "src": "real", "split": "tune", "text": "and give me a prompt for <w> session to check your work and <w>"}
+{"id": "new_session_handoff:0210", "intent": "new_session_handoff", "label": "neg", "src": "real", "split": "held", "text": "<w> <w> and then <w> have another session review it"}
+{"id": "new_session_handoff:0211", "intent": "new_session_handoff", "label": "neg", "src": "real", "split": "tune", "text": "been called within a given <w> or session within that environment. It <w> cache"}
+{"id": "new_session_handoff:0212", "intent": "new_session_handoff", "label": "neg", "src": "real", "split": "tune", "text": "<w> <w> <w> Also, Can we correct the issue <w>"}
+{"id": "new_session_handoff:0213", "intent": "new_session_handoff", "label": "neg", "src": "real", "split": "tune", "text": "I can then give to a <w> session running in <w> <w> to have"}
+{"id": "new_session_handoff:0214", "intent": "new_session_handoff", "label": "neg", "src": "real", "split": "held", "text": "<w> <w> and then <w> have another session review it <w> <w> <context <w>"}
+{"id": "new_session_handoff:0215", "intent": "new_session_handoff", "label": "neg", "src": "real", "split": "tune", "text": "So <w> a prompt to have a session <w> through my various transcripts with"}
+{"id": "new_session_handoff:0216", "intent": "new_session_handoff", "label": "neg", "src": "real", "split": "held", "text": "give me a prompt for another <w> session"}
+{"id": "new_session_handoff:0217", "intent": "new_session_handoff", "label": "neg", "src": "real", "split": "tune", "text": "if I just started a <w> Code session in the terminal on <w> machine?"}
+{"id": "new_session_handoff:0218", "intent": "new_session_handoff", "label": "neg", "src": "real", "split": "tune", "text": "so <w> is fixed? <w> <w> <w>"}
+{"id": "new_session_handoff:0219", "intent": "new_session_handoff", "label": "neg", "src": "real", "split": "held", "text": "immediately after <w> with an <w> main session running <w> and <w> <w>"}
+{"id": "new_session_handoff:0220", "intent": "new_session_handoff", "label": "neg", "src": "real", "split": "tune", "text": "<w> <w> down for some reason and"}
+{"id": "new_session_handoff:0221", "intent": "new_session_handoff", "label": "neg", "src": "real", "split": "held", "text": "Please continue and finish the work <w>"}
+{"id": "new_session_handoff:0222", "intent": "new_session_handoff", "label": "neg", "src": "real", "split": "tune", "text": "Okay <w> <w> Actually before you start"}
+{"id": "new_session_handoff:0223", "intent": "new_session_handoff", "label": "neg", "src": "real", "split": "tune", "text": "No, so we need to <w> the"}
+{"id": "new_session_handoff:0224", "intent": "new_session_handoff", "label": "neg", "src": "real", "split": "held", "text": "Commit Phase <w> and then <w> to"}
+{"id": "new_session_handoff:0225", "intent": "new_session_handoff", "label": "neg", "src": "real", "split": "tune", "text": "Yes please, apply them all, merge <w>"}
+{"id": "new_session_handoff:0226", "intent": "new_session_handoff", "label": "neg", "src": "real", "split": "held", "text": "<w> <w> Okay <w> good with the"}
+{"id": "new_session_handoff:0227", "intent": "new_session_handoff", "label": "neg", "src": "real", "split": "tune", "text": "Ok, but now can you please <w>"}
+{"id": "new_session_handoff:0228", "intent": "new_session_handoff", "label": "pos", "src": "synthetic", "split": "tune", "text": "give me a prompt for a new session"}
+{"id": "new_session_handoff:0229", "intent": "new_session_handoff", "label": "pos", "src": "synthetic", "split": "tune", "text": "write a handoff prompt to continue in a fresh chat"}
+{"id": "new_session_handoff:0230", "intent": "new_session_handoff", "label": "pos", "src": "synthetic", "split": "tune", "text": "summary to pick up in the next session"}
+{"id": "new_session_handoff:0231", "intent": "new_session_handoff", "label": "pos", "src": "synthetic", "split": "tune", "text": "handoff doc for another thread"}
+{"id": "new_session_handoff:0232", "intent": "new_session_handoff", "label": "negated", "src": "synthetic", "split": "tune", "text": "no need for a new session"}
+{"id": "new_session_handoff:0233", "intent": "new_session_handoff", "label": "negated", "src": "synthetic", "split": "tune", "text": "don't start a new session"}
+{"id": "new_session_handoff:0234", "intent": "new_session_handoff", "label": "neg", "src": "synthetic", "split": "tune", "text": "what is a session token"}
+{"id": "new_session_handoff:0235", "intent": "new_session_handoff", "label": "neg", "src": "synthetic", "split": "tune", "text": "close this thread"}
+{"id": "new_session_handoff:0236", "intent": "new_session_handoff", "label": "neg", "src": "synthetic", "split": "tune", "text": "explain context windows"}
+{"id": "create_prompt:recall:0237", "intent": "create_prompt:recall", "label": "pos", "src": "real", "split": "held", "text": "<w> give me a prompt to run <w> after <w> with"}
+{"id": "create_prompt:recall:0238", "intent": "create_prompt:recall", "label": "pos", "src": "real", "split": "held", "text": "please commit this, and give me <w> prompt to have a follow up <w>"}
+{"id": "create_prompt:recall:0239", "intent": "create_prompt:recall", "label": "pos", "src": "real", "split": "held", "text": "Ok, give me a prompt which <w> the problem, <w> how"}
+{"id": "create_prompt:recall:0240", "intent": "create_prompt:recall", "label": "pos", "src": "real", "split": "tune", "text": "and then commit, and give me <w> prompt for another session to check <w>"}
+{"id": "create_prompt:recall:0241", "intent": "create_prompt:recall", "label": "pos", "src": "real", "split": "tune", "text": "Ok <w> write a prompt that will have <w> new session"}
+{"id": "create_prompt:recall:0242", "intent": "create_prompt:recall", "label": "pos", "src": "real", "split": "tune", "text": "practices, and the like. So <w> a prompt to have a session <w> through"}
+{"id": "create_prompt:recall:0243", "intent": "create_prompt:recall", "label": "pos", "src": "real", "split": "held", "text": "Ok, push, and then give me <w> prompt for another review session"}
+{"id": "create_prompt:recall:0244", "intent": "create_prompt:recall", "label": "pos", "src": "real", "split": "held", "text": "Give me a prompt to have <w> new session <w>"}
+{"id": "create_prompt:recall:0245", "intent": "create_prompt:recall", "label": "pos", "src": "real", "split": "tune", "text": "to display that. <w> Create <w> a prompt and <w> <w> that I can"}
+{"id": "create_prompt:recall:0246", "intent": "create_prompt:recall", "label": "pos", "src": "real", "split": "held", "text": "commit the plan, and give me <w> prompt for a new session to <w>"}
+{"id": "create_prompt:recall:0247", "intent": "create_prompt:recall", "label": "pos", "src": "real", "split": "held", "text": "Give me a prompt for a <w> session to implement"}
+{"id": "create_prompt:recall:0248", "intent": "create_prompt:recall", "label": "neg", "src": "real", "split": "held", "text": "<w> revert, but make a prompt that <w> have a new session"}
+{"id": "create_prompt:recall:0249", "intent": "create_prompt:recall", "label": "neg", "src": "real", "split": "held", "text": "give me the implementation. Give me <w> prompt for a new session to <w>"}
+{"id": "create_prompt:recall:0250", "intent": "create_prompt:recall", "label": "neg", "src": "real", "split": "held", "text": "Run this plan: And do it <w>"}
+{"id": "create_prompt:recall:0251", "intent": "create_prompt:recall", "label": "neg", "src": "real", "split": "tune", "text": "please commit and print to <w> a prompt for a new session <w> review"}
+{"id": "create_prompt:recall:0252", "intent": "create_prompt:recall", "label": "neg", "src": "real", "split": "tune", "text": "new branch, and print to <w> a prompt to have a new <w> session"}
+{"id": "create_prompt:recall:0253", "intent": "create_prompt:recall", "label": "neg", "src": "real", "split": "held", "text": "Please run the prompt found at"}
+{"id": "create_prompt:recall:0254", "intent": "create_prompt:recall", "label": "neg", "src": "real", "split": "tune", "text": "<w> no, <w> the prompt, I want an actual <w> no"}
+{"id": "create_prompt:recall:0255", "intent": "create_prompt:recall", "label": "neg", "src": "real", "split": "held", "text": "take it from <w> and <w> the prompt from there. I will <w> <w>"}
+{"id": "create_prompt:recall:0256", "intent": "create_prompt:recall", "label": "neg", "src": "real", "split": "held", "text": ""}
+{"id": "create_prompt:recall:0257", "intent": "create_prompt:recall", "label": "neg", "src": "real", "split": "held", "text": "Okay please commit and then <w> going"}
+{"id": "create_prompt:recall:0258", "intent": "create_prompt:recall", "label": "neg", "src": "real", "split": "tune", "text": "Ok, But why do I need <w>"}
+{"id": "create_prompt:recall:0259", "intent": "create_prompt:recall", "label": "neg", "src": "real", "split": "held", "text": "So what is the <w>"}
+{"id": "create_prompt:recall:0260", "intent": "create_prompt:recall", "label": "neg", "src": "real", "split": "tune", "text": "<w> <w> Give me a terminal command"}
+{"id": "create_prompt:recall:0261", "intent": "create_prompt:recall", "label": "neg", "src": "real", "split": "held", "text": "Access the most recent commit which <w>"}
+{"id": "create_prompt:recall:0262", "intent": "create_prompt:recall", "label": "neg", "src": "real", "split": "tune", "text": "<w> <w> do that. <w> it up"}
+{"id": "create_prompt:recall:0263", "intent": "create_prompt:recall", "label": "neg", "src": "real", "split": "held", "text": "Right, so we need to then <w>"}
+{"id": "create_prompt:recall:0264", "intent": "create_prompt:recall", "label": "pos", "src": "synthetic", "split": "tune", "text": "give me a prompt for this task"}
+{"id": "create_prompt:recall:0265", "intent": "create_prompt:recall", "label": "pos", "src": "synthetic", "split": "tune", "text": "I need a better prompt for the agent"}
+{"id": "create_prompt:recall:0266", "intent": "create_prompt:recall", "label": "pos", "src": "synthetic", "split": "tune", "text": "write me a handoff prompt"}
+{"id": "create_prompt:recall:0267", "intent": "create_prompt:recall", "label": "pos", "src": "synthetic", "split": "tune", "text": "get a copy paste prompt for the next step"}
+{"id": "create_prompt:recall:0268", "intent": "create_prompt:recall", "label": "negated", "src": "synthetic", "split": "tune", "text": "I don't need a prompt for this"}
+{"id": "create_prompt:recall:0269", "intent": "create_prompt:recall", "label": "negated", "src": "synthetic", "split": "tune", "text": "no prompt needed, just do it"}
+{"id": "create_prompt:recall:0270", "intent": "create_prompt:recall", "label": "neg", "src": "synthetic", "split": "tune", "text": "the shell prompt is slow"}
+{"id": "create_prompt:recall:0271", "intent": "create_prompt:recall", "label": "neg", "src": "synthetic", "split": "tune", "text": "fix the prompt shim hook"}
+{"id": "create_prompt:recall:0272", "intent": "create_prompt:recall", "label": "neg", "src": "synthetic", "split": "tune", "text": "what is a command prompt"}
+{"id": "create_plan:recall:0273", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "want the <w> <w> to create a plan for how <w> are to get"}
+{"id": "create_plan:recall:0274", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "<w> the <w> <w> for the plan to make <w> <w> The plan"}
+{"id": "create_plan:recall:0275", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "Make a <w> plan for how to get <w> <w>"}
+{"id": "create_plan:recall:0276", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "<w> open a PR. Instead create a <w> and then have <w> as a"}
+{"id": "create_plan:recall:0277", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "most recent commit which should include <w> plan to get more <w> inputs for"}
+{"id": "create_plan:recall:0278", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "tune", "text": "we should actually just execute on <w> plan. <w> going to give you <w>"}
+{"id": "create_plan:recall:0279", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "README. Can you give me a <w> plan to: <w> Have an <w> <w>"}
+{"id": "create_plan:recall:0280", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "<w> on the rest of the implementation <w>"}
+{"id": "create_plan:recall:0281", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "using a <w> <w> <w> with a plan to <w> over to <w> later."}
+{"id": "create_plan:recall:0282", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "the <w> and create a future work plan <w> <w> to a <w> version?"}
+{"id": "create_plan:recall:0283", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "<w> the new session to create a <w> for how to create this new"}
+{"id": "create_plan:recall:0284", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "tune", "text": "Ok <w> write a plan for a <w> <w> of the"}
+{"id": "create_plan:recall:0285", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "tune", "text": "have a new session <w> a <w> plan for a <w> <w> of the"}
+{"id": "create_plan:recall:0286", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "tune", "text": "<w> and <w> Code. <w> make a plan for adding a <w> feature, which"}
+{"id": "create_plan:recall:0287", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "one), and \"be <w> in <w> a plan for <w> <w> the <w> Keep"}
+{"id": "create_plan:recall:0288", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "tune", "text": "<w> the prompt, I want an actual <w> no need to give me the"}
+{"id": "create_plan:recall:0289", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "Ok <w> commit the plan, and give me <w> prompt for"}
+{"id": "create_plan:recall:0290", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "for a new session to implement <w> plan"}
+{"id": "create_plan:recall:0291", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "held", "text": "on implementing them. Start by creating <w> plan for how you would implement <w>"}
+{"id": "create_plan:recall:0292", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "tune", "text": "<w> that the <w> system works, and plan out an <w> to some part"}
+{"id": "create_plan:recall:0293", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "tune", "text": "prompt to have a new <w> session plan out a run at <w> <w>"}
+{"id": "create_plan:recall:0294", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "tune", "text": "it out, and then commit the <w> plan to the <w> repo. For now,"}
+{"id": "create_plan:recall:0295", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "tune", "text": "Please plan a run where a <w> <w>"}
+{"id": "create_plan:recall:0296", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "held", "text": "Please plan out an <w> system based on"}
+{"id": "create_plan:recall:0297", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "tune", "text": "issues numbers <w> and <w> into this plan."}
+{"id": "create_plan:recall:0298", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "held", "text": "<w> the beginning of a sort of <w> to actually fix it."}
+{"id": "create_plan:recall:0299", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "tune", "text": "now <w> <w> <w> to implement this plan."}
+{"id": "create_plan:recall:0300", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "held", "text": "Run this plan: And do it <w> <w> <w>"}
+{"id": "create_plan:recall:0301", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "tune", "text": "Please implement this plan: Do it <w> <w> <w> <w>"}
+{"id": "create_plan:recall:0302", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "held", "text": "<w> the beginning of a sort of <w> to actually fix it. <w> <w>"}
+{"id": "create_plan:recall:0303", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "held", "text": "Please commit this plan, then <w> for <w>"}
+{"id": "create_plan:recall:0304", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "held", "text": "Please <w> <w> <w> in implementing: <w>"}
+{"id": "create_plan:recall:0305", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "held", "text": "in, and build them into the <w> plan, is what I <w> Then give"}
+{"id": "create_plan:recall:0306", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "tune", "text": "No, please commit and push this <w> and <w> for <w>"}
+{"id": "create_plan:recall:0307", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "held", "text": "Commit and push the plan please"}
+{"id": "create_plan:recall:0308", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "held", "text": "using <w> keys where possible. <w> the plan when done"}
+{"id": "create_plan:recall:0309", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "held", "text": "<w> to <w> <w> using <w> <w>"}
+{"id": "create_plan:recall:0310", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "tune", "text": "<w> <w> <w>"}
+{"id": "create_plan:recall:0311", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "tune", "text": "Ok, <w> now do the rest, and"}
+{"id": "create_plan:recall:0312", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "tune", "text": "Commit and push to main please. <w>"}
+{"id": "create_plan:recall:0313", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "held", "text": "Please run the prompt found at"}
+{"id": "create_plan:recall:0314", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "held", "text": "Ok, <w> the next step (the <w>"}
+{"id": "create_plan:recall:0315", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "tune", "text": "Can you please review, fix, and <w>"}
+{"id": "create_plan:recall:0316", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "tune", "text": "Please install the <w> <w> the <w>"}
+{"id": "create_plan:recall:0317", "intent": "create_plan:recall", "label": "pos", "src": "synthetic", "split": "tune", "text": "give me a plan for this"}
+{"id": "create_plan:recall:0318", "intent": "create_plan:recall", "label": "pos", "src": "synthetic", "split": "tune", "text": "I need a detailed plan for the migration"}
+{"id": "create_plan:recall:0319", "intent": "create_plan:recall", "label": "pos", "src": "synthetic", "split": "tune", "text": "make me a thorough plan"}
+{"id": "create_plan:recall:0320", "intent": "create_plan:recall", "label": "pos", "src": "synthetic", "split": "tune", "text": "write a short rollout plan"}
+{"id": "create_plan:recall:0321", "intent": "create_plan:recall", "label": "negated", "src": "synthetic", "split": "tune", "text": "I don't need a plan, just do it"}
+{"id": "create_plan:recall:0322", "intent": "create_plan:recall", "label": "neg", "src": "synthetic", "split": "tune", "text": "switch to plan mode"}
+{"id": "create_plan:recall:0323", "intent": "create_plan:recall", "label": "neg", "src": "synthetic", "split": "tune", "text": "plan b is fine"}
+{"id": "create_plan:recall:0324", "intent": "create_plan:recall", "label": "neg", "src": "synthetic", "split": "tune", "text": "what is the plan status"}
+{"id": "create_plan:recall:0325", "intent": "create_plan:recall", "label": "neg", "src": "synthetic", "split": "tune", "text": "explain the plan file format"}
