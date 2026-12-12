@@ -183,6 +183,8 @@ def prepare(cfg, days=7, embedder=None, run_sync=True) -> dict:
     sys_t = tokens.count(AUDIT_SYSTEM)
     health_blk = _fmt_health(health)
     hist_blk = tokens.trim(_fmt_history(patch_history), 500)  # reserved budget; candidates shrink instead
+    from . import shim_review
+    shim_blk = shim_review.audit_block(cfg, days=max(days, 14), max_tokens=200)  # reserved like hist_blk
 
     def _build(man_cap, max_cands, max_ex, ex_chars, max_anc):
         m_txt = tokens.trim(man, man_cap)
@@ -192,6 +194,7 @@ def prepare(cfg, days=7, embedder=None, run_sync=True) -> dict:
             f"MANIFEST\n{m_txt}\n\n"
             f"HEALTH & SKILL ROI\n{health_blk}\n\n"
             f"PATCH HISTORY\n{hist_blk}\n\n"
+            f"SHIM REVIEW (deterministic; yaml changes need a PR, not audit-finalize)\n{shim_blk}\n\n"
             f"FRICTION CANDIDATES\n{c_txt}\n\n"
             f"WIN ANCHORS\n{a_txt}"
         )
@@ -228,6 +231,7 @@ def prepare(cfg, days=7, embedder=None, run_sync=True) -> dict:
         "candidates": tokens.count(c_txt),
         "anchors": tokens.count(a_txt),
         "patch_history": tokens.count(hist_blk),
+        "shim": tokens.count(shim_blk),
         "framing": 8,
     }
     cands_summary = [
