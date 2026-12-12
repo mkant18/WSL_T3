@@ -156,11 +156,13 @@ def _is_assistant_reply_compliant(text: str) -> bool:
 
 
 def compliance(events: list[dict[str, Any]], *, assistant_replies: dict[str, list[str]] | None = None,
-               db_path: Path | None = None, projects_dir: Path | None = None) -> dict[str, Any]:
+               db_path: Path | None = None, projects_dir: Path | None = None,
+               sources: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Share of injected turns whose post-injection assistant reply opens with `Active practices:`.
 
     Replies come from `assistant_replies` (session_id -> replies aligned with that session's injected turns), else a
-    `shim_assistant_replies(session_id, turn_sha, text)` table in `db_path`, else local Claude session transcripts.
+    `shim_assistant_replies(session_id, turn_sha, text)` table in `db_path`, else local host transcripts
+    (Claude, Codex, Pi, Antigravity/T3 via configured globs).
     Unavailable data yields checked_turns=0 (fail-open)."""
     injected: dict[str, list[dict[str, Any]]] = {}
     for e in events:
@@ -172,7 +174,7 @@ def compliance(events: list[dict[str, Any]], *, assistant_replies: dict[str, lis
         try:
             replies = _replies_from_db(db_path, injected) if db_path else None
             if replies is None:
-                replies = _replies_from_transcripts(injected, projects_dir)
+                replies = _replies_from_transcripts(injected, projects_dir, sources)
         except Exception:  # noqa: BLE001 - metric must never fail the review
             replies = {}
     checked = compliant = 0
@@ -203,36 +205,128 @@ def _replies_from_db(db_path: Path | None, injected: dict[str, list[dict[str, An
         conn.close()
 
 
-def _replies_from_transcripts(injected: dict[str, list[dict[str, Any]]], projects_dir: Path | None) -> dict[str, list[str]]:
-    """First assistant text after each user prompt, keyed by the same turn_sha the injection log records."""
+# Default transcript globs per host (claude is resolved via `projects_dir`/`*/<sid>.jsonl`). Overridable per host with
+# WSL_T3_TELEMETRY_<HOST>_GLOB or telemetry.sources entries; hosts without a standard path (antigravity, t3) are env-only.
+_HOST_DEFAULT_GLOBS = {"codex": "~/.codex/sessions/**/*.jsonl", "pi": "~/.pi/agent/sessions/**/*.jsonl"}
+_HOST_ORDER = ("claude", "codex", "pi", "antigravity", "t3")
+
+
+def _host_globs(sources: list[dict[str, Any]] | None) -> dict[str, str]:
+    import os
+    out = dict(_HOST_DEFAULT_GLOBS)
+    for s in sources or []:
+        if isinstance(s, dict) and s.get("host") and s.get("glob"):
+            out[str(s["host"])] = str(s["glob"])
+    for h in _HOST_ORDER[1:]:
+        if os.environ.get(f"WSL_T3_TELEMETRY_{h.upper()}_GLOB"):
+            out[h] = os.environ[f"WSL_T3_TELEMETRY_{h.upper()}_GLOB"]
+    return out
+
+
+def _find_by_name(pattern: str, sids: set[str]) -> dict[str, Path]:
+    """One glob walk (no file opens); a session file is one whose name contains the session id."""
+    import glob
+    import os
+    found: dict[str, Path] = {}
+    for f in glob.iglob(os.path.expanduser(pattern), recursive=True):
+        name = os.path.basename(f)
+        for sid in sids:
+            if sid in name and sid not in found:
+                found[sid] = Path(f)
+    return found
+
+
+def _blocks_text(content: Any, kinds: tuple[str, ...]) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") in kinds
+                       and isinstance(b.get("text"), str))
+    return ""
+
+
+def _turn_pair(entry: dict[str, Any]) -> tuple[str, str] | None:
+    """(role, text) for one transcript record across hosts, else None. Claude `{type, message}`, Codex
+    `{type: response_item, payload: {type: message, role, content}}`, Pi/Antigravity/T3 `{message: {role, content}}`
+    or flat `{role, content}`. Tool-use / thinking-only entries yield empty assistant text (prompt stays pending)."""
+    msg = entry.get("message") if isinstance(entry.get("message"), dict) else None
+    if entry.get("type") == "response_item" and isinstance(entry.get("payload"), dict):
+        pl = entry["payload"]
+        if pl.get("type") != "message":
+            return None
+        msg = pl
+    elif msg is None and isinstance(entry.get("role"), str):
+        msg = entry
+    if msg is None:
+        return None
+    role = msg.get("role") or entry.get("type")
+    content = msg.get("content")
+    if role == "user":
+        # a user turn carrying only tool_result blocks is not a prompt
+        return ("user", _blocks_text(content, ("text", "input_text"))) if content is not None else None
+    if role == "assistant":
+        if isinstance(content, list):
+            return ("assistant", _blocks_text(content, ("text", "output_text")))
+        return ("assistant", str(content or ""))
+    return None
+
+
+def _shas_from_transcript(path: Path) -> dict[str, str]:
+    """turn_sha -> first assistant text after that user prompt. Unreadable file / malformed lines fail open."""
     import hashlib
-    root = Path(projects_dir) if projects_dir else Path.home() / ".claude" / "projects"
-    out: dict[str, list[str]] = {}
-    if not root.is_dir():
-        return out
-    for sid, evs in injected.items():
-        files = list(root.glob(f"*/{sid}.jsonl"))
-        if not files:
+    by_sha: dict[str, str] = {}
+    pending: str | None = None
+    try:
+        lines = path.read_text(errors="replace").splitlines()
+    except OSError:
+        return by_sha
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
             continue
-        by_sha: dict[str, str] = {}
-        pending: str | None = None
-        for line in files[0].read_text(errors="replace").splitlines():
-            try:
-                entry = json.loads(line)
-            except ValueError:
-                continue
-            msg = entry.get("message") if isinstance(entry.get("message"), dict) else {}
-            content = msg.get("content")
-            if entry.get("type") == "user" and isinstance(content, str):
-                pending = hashlib.sha1(content.encode("utf-8", "replace")).hexdigest()[:12]
-            elif entry.get("type") == "assistant" and pending is not None:
-                texts = [b.get("text", "") for b in (content or []) if isinstance(b, dict) and b.get("type") == "text"] \
-                    if isinstance(content, list) else [str(content or "")]
-                reply = "".join(texts)
-                if reply:  # thinking / tool_use-only entries keep the prompt pending until the text block arrives
-                    by_sha.setdefault(pending, reply)
-                    pending = None
-        out[sid] = [by_sha.get(str(e.get("turn_sha")), "") for e in evs]
+        pair = _turn_pair(entry) if isinstance(entry, dict) else None
+        if not pair:
+            continue
+        role, text = pair
+        if role == "user":
+            if text:
+                pending = hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()[:12]
+        elif pending is not None and text:  # thinking / tool_use-only entries keep the prompt pending
+            by_sha.setdefault(pending, text)
+            pending = None
+    return by_sha
+
+
+def _replies_from_transcripts(injected: dict[str, list[dict[str, Any]]], projects_dir: Path | None,
+                              sources: list[dict[str, Any]] | None = None) -> dict[str, list[str]]:
+    """First assistant text after each user prompt, keyed by the same turn_sha the injection log records.
+
+    Claude: `<projects_dir>/*/<sid>.jsonl`. Other hosts (codex, pi, antigravity, t3): files whose name contains the
+    session id under the host's glob (see `_host_globs`). An event's `host` narrows the search; unknown host tries all.
+    Hosts without a configured glob, and sessions without a file, are skipped (fail-open)."""
+    out: dict[str, list[str]] = {}
+    if not injected:
+        return out
+    paths: dict[str, Path] = {}
+    root = Path(projects_dir) if projects_dir else Path.home() / ".claude" / "projects"
+    claude_ok = root.is_dir()
+    globs = _host_globs(sources)
+    for sid, evs in injected.items():
+        hosts = {str(e.get("host") or "") for e in evs}
+        if claude_ok and (hosts & {"", "claude"}):
+            hit = next(iter(root.glob(f"*/{sid}.jsonl")), None)
+            if hit:
+                paths[sid] = hit
+    for host in _HOST_ORDER[1:]:
+        want = {sid for sid, evs in injected.items() if sid not in paths
+                and ({str(e.get("host") or "") for e in evs} & {"", host})}
+        if want and host in globs:
+            paths.update(_find_by_name(globs[host], want))
+    for sid, evs in injected.items():
+        if sid in paths:
+            by_sha = _shas_from_transcript(paths[sid])
+            out[sid] = [by_sha.get(str(e.get("turn_sha")), "") for e in evs]
     return out
 
 
@@ -375,7 +469,8 @@ def review(cfg: dict, days: int = 14, rules_path: Path | None = None, corpus: Pa
     rows = read_injections(cfg, since)
     inj = injection_stats(rows, rules) if rows else None
     eff = effect(cfg, Store(cfg), rows, since) if rows else None
-    comp = compliance(rows, db_path=prompt_shim.cache_path()) if rows else compliance([])
+    comp = compliance(rows, db_path=prompt_shim.cache_path(),
+                      sources=(cfg.get("telemetry") or {}).get("sources")) if rows else compliance([])
     return {"days": days, "budget": b, "replay": rp, "injection": inj, "effect": eff, "compliance": comp,
             "findings": findings(b, rp, inj, eff, rules, comp)}
 

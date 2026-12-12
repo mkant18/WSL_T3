@@ -290,3 +290,130 @@ def test_shim_review_cli_reports_budget_lines_and_no_budget_findings(tmp_path):
     text = out.stdout + out.stderr
     assert "over-40: none" in text, text
     assert "[budget" not in text, text
+
+
+# ── Phase 4B: multi-host transcript compliance ──
+
+def _sha(prompt):
+    import hashlib
+    return hashlib.sha1(prompt.encode("utf-8", "replace")).hexdigest()[:12]
+
+
+def _write_jsonl(path, rows, raw_extra=()):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join([json.dumps(r) for r in rows] + list(raw_extra)))
+
+
+def _hev(sid, prompt, host):
+    return {"session_id": sid, "tokens": 40, "turn_sha": _sha(prompt), "host": host}
+
+
+def _codex_rows(prompt, reply):
+    return [
+        {"type": "session_meta", "payload": {"id": "x", "cwd": "/w"}},
+        {"type": "response_item", "payload": {"type": "message", "role": "developer",
+                                              "content": [{"type": "input_text", "text": "sys"}]}},
+        {"type": "response_item", "payload": {"type": "message", "role": "user",
+                                              "content": [{"type": "input_text", "text": prompt}]}},
+        {"type": "response_item", "payload": {"type": "function_call", "name": "shell", "arguments": "{}"}},
+        {"type": "response_item", "payload": {"type": "message", "role": "assistant",
+                                              "content": [{"type": "output_text", "text": reply}]}},
+    ]
+
+
+def _pi_rows(prompt, reply):
+    return [
+        {"type": "session", "id": "x"},
+        {"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": prompt}]}},
+        {"type": "message", "message": {"role": "assistant", "content": [{"type": "toolCall", "name": "bash"}]}},
+        {"type": "message", "message": {"role": "assistant", "content": [{"type": "text", "text": reply}]}},
+    ]
+
+
+def test_codex_transcript_compliant_and_noncompliant(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("WSL_T3_TELEMETRY_CODEX_GLOB", raising=False)
+    day = tmp_path / ".codex" / "sessions" / "2026" / "12" / "01"
+    _write_jsonl(day / "rollout-2026-12-01T00-00-00-cdx-ok.jsonl", _codex_rows("plan the migration", "Active practices: Plan\nok"))
+    _write_jsonl(day / "rollout-2026-12-01T00-00-01-cdx-bad.jsonl", _codex_rows("fix the bug", "Sure, fixing."))
+    events = [_hev("cdx-ok", "plan the migration", "codex"), _hev("cdx-bad", "fix the bug", "codex")]
+    c = shim_review.compliance(events, projects_dir=tmp_path / "none")
+    assert (c["checked_turns"], c["compliant_turns"], c["rate"]) == (2, 1, 0.5)
+
+
+def test_codex_glob_env_override(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "emptyhome"))
+    _write_jsonl(tmp_path / "custom" / "a" / "s-env.jsonl", _codex_rows("p1", "Active practices: X"))
+    monkeypatch.setenv("WSL_T3_TELEMETRY_CODEX_GLOB", str(tmp_path / "custom" / "**" / "*.jsonl"))
+    c = shim_review.compliance([_hev("s-env", "p1", "codex")], projects_dir=tmp_path / "none")
+    assert (c["checked_turns"], c["compliant_turns"]) == (1, 1)
+
+
+def test_pi_transcript_toolcall_entry_does_not_swallow_reply(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _write_jsonl(tmp_path / ".pi" / "agent" / "sessions" / "--proj--" / "2026-12-10T05-06-11-608Z_pi-sid.jsonl",
+                 _pi_rows("do it", "Active practices: Ponytail\ndone"))
+    c = shim_review.compliance([_hev("pi-sid", "do it", "pi")], projects_dir=tmp_path / "none")
+    assert (c["checked_turns"], c["compliant_turns"]) == (1, 1)
+
+
+def test_antigravity_env_glob_flat_role_records(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "h"))
+    d = tmp_path / "ag"
+    _write_jsonl(d / "ag-good.jsonl", [{"role": "user", "content": "q1"}, {"role": "assistant", "content": "Active practices: A"}])
+    _write_jsonl(d / "ag-bad.jsonl", [{"role": "user", "content": "q2"}, {"role": "assistant", "content": "no line"}])
+    monkeypatch.setenv("WSL_T3_TELEMETRY_ANTIGRAVITY_GLOB", str(d / "*.jsonl"))
+    events = [_hev("ag-good", "q1", "antigravity"), _hev("ag-bad", "q2", "antigravity")]
+    c = shim_review.compliance(events, projects_dir=tmp_path / "none")
+    assert (c["checked_turns"], c["compliant_turns"]) == (2, 1)
+
+
+def test_claude_transcript_still_resolved_alongside_other_hosts(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "h"))
+    proj = tmp_path / "projects"
+    _write_jsonl(proj / "p" / "cl-sid.jsonl", [
+        {"type": "user", "message": {"role": "user", "content": "claude q"}},
+        {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Active practices: Z"}]}},
+    ])
+    _write_jsonl(tmp_path / "h" / ".pi" / "agent" / "sessions" / "d" / "t_pi-sid.jsonl", _pi_rows("pi q", "nope"))
+    events = [_hev("cl-sid", "claude q", "claude"), _hev("pi-sid", "pi q", "pi")]
+    c = shim_review.compliance(events, projects_dir=proj)
+    assert (c["checked_turns"], c["compliant_turns"]) == (2, 1)
+
+
+def test_malformed_lines_and_unreadable_file_fail_open(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    d = tmp_path / ".codex" / "sessions"
+    rows = _codex_rows("good prompt", "Active practices: Q")
+    _write_jsonl(d / "rollout-bad-json-mal.jsonl", rows[:2], raw_extra=["{not json", "[1,2]", '"str"', "null"] +
+                 [json.dumps(r) for r in rows[2:]])
+    (d / "rollout-dir-sid.jsonl").mkdir()  # unreadable as a file: read_text raises OSError
+    c = shim_review.compliance([_hev("mal", "good prompt", "codex"), _hev("sid", "x", "codex")], projects_dir=tmp_path / "none")
+    assert (c["checked_turns"], c["compliant_turns"]) == (1, 1)
+    # entirely garbage transcript -> no data, no exception
+    (d / "rollout-garbage-g1.jsonl").write_text("\x00\x01 not json\n{{{")
+    assert shim_review.compliance([_hev("g1", "x", "codex")], projects_dir=tmp_path / "none")["checked_turns"] == 0
+
+
+def test_host_narrowing_and_empty_sessions_skip_scans(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    import glob as globmod
+    calls = []
+    real = globmod.iglob
+    monkeypatch.setattr(globmod, "iglob", lambda *a, **k: (calls.append(a[0]), real(*a, **k))[1])
+    assert shim_review._replies_from_transcripts({}, tmp_path) == {}
+    ev = {"s1": [_hev("s1", "p", "claude")]}
+    shim_review._replies_from_transcripts(ev, tmp_path / "missing")
+    assert calls == []  # claude-only session never walks codex/pi trees
+    shim_review._replies_from_transcripts({"s2": [_hev("s2", "p", "codex")]}, tmp_path / "missing")
+    assert len(calls) == 1 and "codex" in calls[0]
+    shim_review._replies_from_transcripts({"s3": [{"session_id": "s3", "turn_sha": "x"}]}, tmp_path / "missing")
+    assert len(calls) > 1  # unknown host tries all globs
+
+
+def test_config_sources_glob_is_honoured(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "h"))
+    _write_jsonl(tmp_path / "src" / "t_cfg-sid.jsonl", _pi_rows("cfg q", "Active practices: C"))
+    srcs = [{"host": "pi", "glob": str(tmp_path / "src" / "*.jsonl")}]
+    c = shim_review.compliance([_hev("cfg-sid", "cfg q", "pi")], projects_dir=tmp_path / "none", sources=srcs)
+    assert (c["checked_turns"], c["compliant_turns"]) == (1, 1)
