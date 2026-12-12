@@ -61,11 +61,11 @@ def test_mattpocock_counts_across_roots_and_dedupes(home):
 
 
 def test_mattpocock_plugin_cache(home):
-    d = home / ".claude/plugins/marketplaces/mattpocock-skills/skills/diagnose"
+    d = home / ".claude/plugins/marketplaces/mattpocock-skills/skills/diagnosing-bugs"
     d.mkdir(parents=True)
     (d / "SKILL.md").write_text("x")
     ok, detail = doctor._mattpocock_check()
-    assert ok and detail.startswith("1 installed") and "diagnose" in detail
+    assert ok and detail.startswith("1 installed") and "diagnosing-bugs" in detail
 
 
 # ---- ast-grep ----

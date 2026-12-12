@@ -272,7 +272,11 @@ def test_budget_flags_priority_drop_and_ellipsis():
 def test_budget_counts_skill_hints_in_scenarios():
     r = _rules()
     base = shim_review.budget(r)["per_intent_tokens"]["create_plan"]
-    r["intents"]["create_plan"]["skill_hints"] = ["alpha-skill", "beta-skill", "gamma-skill"]
+    r["intents"]["create_plan"]["skill_hints"] = list(r["intents"]["create_plan"].get("skill_hints") or []) + [
+        "alpha-skill",
+        "beta-skill",
+        "gamma-skill",
+    ]
     assert shim_review.budget(r)["per_intent_tokens"]["create_plan"] > base
 
 

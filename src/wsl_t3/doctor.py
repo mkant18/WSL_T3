@@ -146,12 +146,14 @@ def _context_mode_check(cfg):
 
 # ---- AI stack checks (offline: local files + at most one local `--version` exec) ----
 
-# Skills published in github.com/mattpocock/skills (counted by directory name; no content scanning).
+# Skills published in github.com/mattpocock/skills (31 current core+misc + legacy names; counted by directory name).
 MATTPOCOCK_SKILLS = frozenset({
-    "caveman", "design-an-interface", "diagnose", "edit-article", "git-guardrails-claude-code",
-    "grill-me", "handoff", "improve-codebase-architecture", "migrate-to-shoehorn", "obsidian-vault",
-    "qa", "request-refactor-plan", "scaffold-exercises", "setup-matt-pocock-skills", "setup-pre-commit",
-    "tdd", "to-issues", "to-prd", "triage", "ubiquitous-language", "wayfinder", "write-a-skill", "zoom-out",
+    "ask-matt", "code-review", "codebase-design", "diagnosing-bugs", "domain-modeling",
+    "git-guardrails-claude-code", "grill-me", "grill-with-docs", "grilling", "handoff",
+    "implement", "implement-spec", "improve-codebase-architecture", "migrate-to-shoehorn",
+    "pr", "prototype", "research", "retro", "scaffold-exercises", "setup-matt-pocock-skills",
+    "setup-pre-commit", "tdd", "teach", "to-questionnaire", "to-spec", "to-tickets",
+    "triage", "wait-what", "wayfinder", "wizard", "writing-for-agents",
 })
 GUARDRAIL_HOOKS = ("guard_destructive", "stop_verify")
 
