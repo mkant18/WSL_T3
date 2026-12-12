@@ -405,7 +405,56 @@ grep -q "codex/hooks\.json" "$WSL_T3_STATE_DIR/shim_install.log" || { echo "CODE
 grep -q "gemini/config/hooks\.json" "$WSL_T3_STATE_DIR/shim_install.log" || { echo "ANTIGRAVITY SHIM INSTALL PLAN FAIL"; exit 1; }
 grep -q "wsl-t3-prompt-shim\.mjs" "$WSL_T3_STATE_DIR/shim_install.log" || { echo "PI SHIM INSTALL PLAN FAIL"; exit 1; }
 grep -q "hermes/config\.yaml" "$WSL_T3_STATE_DIR/shim_install.log" || { echo "HERMES SHIM INSTALL PLAN FAIL"; exit 1; }
-echo "prompt shim 5-host install plan OK"
+grep -q "merge mcp .*context7.*claude\.json" "$WSL_T3_STATE_DIR/shim_install.log" || { echo "CLAUDE MCP INSTALL PLAN FAIL"; exit 1; }
+grep -q "merge mcp .*context7.*config\.toml" "$WSL_T3_STATE_DIR/shim_install.log" || { echo "CODEX MCP INSTALL PLAN FAIL"; exit 1; }
+grep -q "merge mcp .*context7.*mcp_config\.json" "$WSL_T3_STATE_DIR/shim_install.log" || { echo "ANTIGRAVITY MCP INSTALL PLAN FAIL"; exit 1; }
+grep -q "merge mcp .*context7.*mcp\.json" "$WSL_T3_STATE_DIR/shim_install.log" || { echo "PI MCP INSTALL PLAN FAIL"; exit 1; }
+grep -q "merge mcp .*context7.*config\.yaml" "$WSL_T3_STATE_DIR/shim_install.log" || { echo "HERMES MCP INSTALL PLAN FAIL"; exit 1; }
+echo "prompt shim + 5-host MCP install plan OK"
+
+hr "3o. SHIM ELEMENT COVERAGE, 5-HOST LIVE-WIRE & SHARED MEMORY MCP GATE (offline)"
+$W shim verify --json | python3 -c "
+import json, sys; d = json.load(sys.stdin)
+print('shim verify:', d)
+assert d['ok'], d"
+WSL_T3_MEMORY_DB="$SANDBOX/memory.db" uv run --quiet python - <<'PY'
+import json, os, subprocess, sys
+from pathlib import Path
+# 1. Verify enriched telemetry logging across all 5 host adapters
+state_dir = Path(os.environ["WSL_T3_STATE_DIR"])
+log_file = state_dir / "shim_inject.jsonl"
+if log_file.exists():
+    log_file.unlink()
+payloads = {
+    "claude": {"prompt": "Create a plan for auth", "session_id": "g3o-c", "cwd": "/tmp/wsl_t3"},
+    "codex": {"prompt": "Create a plan for auth", "session_id": "g3o-x", "cwd": "/tmp/wsl_t3"},
+    "antigravity": {"lastUserInput": "Create a plan for auth", "invocationNum": 0, "session_id": "g3o-a", "cwd": "/tmp/wsl_t3"},
+    "hermes": {"extra": {"user_message": "Create a plan for auth"}, "session_id": "g3o-h", "cwd": "/tmp/wsl_t3"},
+    "pi": {"prompt": "Create a plan for auth", "session_id": "g3o-p", "cwd": "/tmp/wsl_t3"},
+}
+for host, pl in payloads.items():
+    r = subprocess.run([sys.executable, "-m", "wsl_t3.prompt_shim", "--host", host, "--offline"],
+                       input=json.dumps(pl), capture_output=True, text=True, check=True)
+    assert r.stdout.strip(), f"empty output for {host}"
+rows = [json.loads(l) for l in log_file.read_text().splitlines() if l.strip()]
+assert {r["host"] for r in rows} == set(payloads), rows
+assert all("skill_hints" in r and "ponytail_level" in r and "l1_intents" in r for r in rows), rows
+print("5-host shim live-wire + enriched telemetry OK")
+# 2. Verify shared memory MCP stdio server roundtrip + L0/L1/L2 + secret guard
+reqs = [
+    {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+    {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "memory_upsert_entity", "arguments": {"name": "wsl_t3", "entity_type": "project", "summary": "Harness engine"}}},
+    {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "memory_search", "arguments": {"query": "Harness"}}},
+    {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "memory_upsert_entity", "arguments": {"name": "bad", "summary": "sk-proj-1234567890abcdefghijklmnop"}}},
+]
+r = subprocess.run([sys.executable, "-m", "wsl_t3.memory_mcp"],
+                   input="\n".join(json.dumps(x) for x in reqs) + "\n", capture_output=True, text=True, check=True)
+resps = [json.loads(l) for l in r.stdout.splitlines() if l.strip()]
+assert len(resps) == 4 and resps[3]["result"]["isError"] is True
+hits = json.loads(resps[2]["result"]["content"][0]["text"])
+assert len(hits) == 1 and hits[0]["level"] == "L0"
+print("shared memory MCP (L0/L1/L2 + secret guard) OK")
+PY
 
 hr "4. FOOTPRINT"
 find . -path ./.venv -prune -o -path ./.git -prune -o -path ./.pytest_cache -prune -o -name __pycache__ -prune -o -type f -print | sort

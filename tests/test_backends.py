@@ -15,6 +15,8 @@ KEYS = ("OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY")
 def nokeys(monkeypatch):
     for k in KEYS:
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("WSL_T3_DISABLE_CLAUDE_CLI", "1")
+    monkeypatch.delenv("WSL_T3_CLAUDE_BIN", raising=False)
 
 
 def test_auto_resolution_order(cfg, monkeypatch):
@@ -117,7 +119,7 @@ def test_doctor_reports_backend(cfg, monkeypatch):
 
 
 def test_cli_accepts_all_backends():
-    for b in ("openrouter", "openai", "openai_compat", "anthropic", "heuristic", "mock", "replay"):
+    for b in ("openrouter", "openai", "openai_compat", "anthropic", "claude_cli", "heuristic", "mock", "replay"):
         assert b in cli.judge.PRESETS or b in cli.judge.OFFLINE
 
 
@@ -153,3 +155,71 @@ def test_invalid_backend_falls_back_to_heuristic(cfg):
     assert judge.judge(cfg, None, PACKET, "", [ROW])[2] == "heuristic (invalid backend)"
     with pytest.raises(ValueError):
         judge.resolve(cfg, "nope")
+
+
+def _make_fake_claude(tmp_path, *, logged_in=True, result_text=V, exit_code=0, input_tokens=432):
+    script = tmp_path / "fake_claude"
+    auth_json = json.dumps({"loggedIn": logged_in, "authMethod": "claude.ai", "subscriptionType": "max", "planTier": "max_5x"})
+    reply_json = json.dumps({"result": result_text, "usage": {"input_tokens": input_tokens}, "is_error": False})
+    args_log = tmp_path / "claude_args.json"
+    script.write_text(
+        "#!/usr/bin/env python3\n"
+        "import json, sys\n"
+        f"if sys.argv[1:3] == ['auth', 'status']:\n"
+        f"    print({auth_json!r})\n"
+        "    sys.exit(0)\n"
+        f"open({str(args_log)!r}, 'w').write(json.dumps({{'argv': sys.argv[1:], 'stdin': sys.stdin.read()}}))\n"
+        f"if {exit_code} != 0:\n"
+        "    sys.stderr.write('auth error')\n"
+        f"    sys.exit({exit_code})\n"
+        f"print({reply_json!r})\n"
+    )
+    script.chmod(0o755)
+    return script, args_log
+
+
+def test_claude_cli_auto_resolution_and_roundtrip(cfg, tmp_path, monkeypatch):
+    fake, args_log = _make_fake_claude(tmp_path, logged_in=True)
+    monkeypatch.delenv("WSL_T3_DISABLE_CLAUDE_CLI", raising=False)
+    monkeypatch.setenv("WSL_T3_CLAUDE_BIN", str(fake))
+    b = judge.resolve(cfg)
+    assert b["name"] == "claude_cli" and b["model"] == "haiku"
+    out, billed, used = judge.judge(cfg, "auto", PACKET, "", [ROW])
+    assert used == "claude_cli:haiku" and billed == 432 and out["repo:a/b"]["fit"] == 71
+    recorded = json.loads(args_log.read_text())
+    assert "-p" in recorded["argv"] and "--no-session-persistence" in recorded["argv"]
+    assert "--bare" not in recorded["argv"]  # --bare disables OAuth
+    assert recorded["stdin"] == PACKET["user"]
+
+
+def test_claude_cli_logged_out_and_failure_fallbacks(cfg, tmp_path, monkeypatch):
+    fake_out, _ = _make_fake_claude(tmp_path, logged_in=False)
+    monkeypatch.delenv("WSL_T3_DISABLE_CLAUDE_CLI", raising=False)
+    monkeypatch.setenv("WSL_T3_CLAUDE_BIN", str(fake_out))
+    assert judge.resolve(cfg)["name"] == "heuristic"
+    # Explicit claude_cli with non-zero exit fails safe to heuristic
+    fake_err, _ = _make_fake_claude(tmp_path, logged_in=True, exit_code=1)
+    monkeypatch.setenv("WSL_T3_CLAUDE_BIN", str(fake_err))
+    out, billed, used = judge.judge(cfg, "claude_cli", PACKET, "", [ROW])
+    assert "repo:a/b" in out and used.startswith("heuristic (claude_cli failed") and billed == 0
+
+
+def test_doctor_reports_claude_cli_oauth(cfg, tmp_path, monkeypatch):
+    fake, _ = _make_fake_claude(tmp_path, logged_in=True)
+    monkeypatch.delenv("WSL_T3_DISABLE_CLAUDE_CLI", raising=False)
+    monkeypatch.setenv("WSL_T3_CLAUDE_BIN", str(fake))
+    rows = {n: (s, d) for n, s, d in doctor.checks(cfg, offline=True)}
+    assert rows["judge backend"][0] == "ok" and "claude_cli:haiku" in rows["judge backend"][1] and "max_5x" in rows["judge backend"][1]
+
+
+def test_judge_model_compatibility_and_park_target_validation(cfg, monkeypatch):
+    # #19: gpt-5-mini in llm.model is not forwarded to anthropic in auto mode; per-backend models win
+    cfg["llm"]["model"] = "gpt-5-mini"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "ak")
+    assert judge.resolve(cfg)["model"] == "claude-haiku-5-5"
+    cfg["llm"]["models"] = {"anthropic": "claude-sonnet-4-5"}
+    assert judge.resolve(cfg)["model"] == "claude-sonnet-4-5"
+    # #20: park verdict drops hallucinated repo targets when candidates are supplied
+    v = judge.validate({"v": "p", "f": 40, "c": "Repo", "t": ["real-repo", "ghost-repo"], "s": "park"}, cfg,
+                       candidates={"real-repo": "real-repo"})
+    assert v["targets"] == ["real-repo"]

@@ -6,7 +6,10 @@ import os
 import shutil
 import subprocess
 import time
+import tomllib
 from pathlib import Path
+
+import yaml
 
 from . import harness, judge, profiles, prompt_shim, telemetry, tokens
 from .store import Store
@@ -219,28 +222,106 @@ def _ast_grep_check():
     return False, "missing -> npm i -g @ast-grep/cli (or cargo install ast-grep); note util-linux `sg` is not ast-grep"
 
 
-def _context7_check():
+def _read_yaml(path: Path):
+    try:
+        d = yaml.safe_load(path.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, yaml.YAMLError):
+        return {}
+
+
+def _read_toml(path: Path):
+    try:
+        d = tomllib.loads(path.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+
+
+def _servers_contain(servers, needle: str) -> bool:
+    n = needle.lower()
+    return isinstance(servers, dict) and any(
+        n in str(k).lower() or n in json.dumps(v).lower() for k, v in servers.items()
+    )
+
+
+def _host_has_mcp(host: str, sid: str, home: Path) -> tuple[bool, bool, str]:
+    """Return (host_installed, server_present, label) for one host."""
+    if host == "claude":
+        installed = (home / ".claude").is_dir() or (home / ".claude.json").is_file()
+        st = _read_json(home / ".claude/settings.json")
+        if _servers_contain(st.get("mcpServers"), sid) or any(
+            sid.lower() in str(k).lower() for k in (st.get("enabledPlugins") or {})
+        ):
+            return installed, True, "~/.claude/settings.json"
+        cj = _read_json(home / ".claude.json")
+        projects = cj.get("projects") if isinstance(cj.get("projects"), dict) else {}
+        if _servers_contain(cj.get("mcpServers"), sid) or any(
+            _servers_contain(pv.get("mcpServers"), sid) for pv in projects.values() if isinstance(pv, dict)
+        ):
+            return installed, True, "~/.claude.json"
+        return installed, False, "~/.claude.json"
+    if host == "codex":
+        p = home / ".codex/config.toml"
+        installed = p.parent.is_dir()
+        return installed, _servers_contain(_read_toml(p).get("mcp_servers"), sid), "~/.codex/config.toml"
+    if host == "antigravity":
+        p = home / ".gemini/config/mcp_config.json"
+        installed = p.parent.is_dir()
+        return installed, _servers_contain(_read_json(p).get("mcpServers"), sid), "~/.gemini/config/mcp_config.json"
+    if host == "pi":
+        p = home / ".pi/agent/mcp.json"
+        installed = p.parent.is_dir()
+        return installed, _servers_contain(_read_json(p).get("mcpServers"), sid), "~/.pi/agent/mcp.json"
+    if host == "hermes":
+        p = home / ".hermes/config.yaml"
+        installed = p.parent.is_dir()
+        return installed, _servers_contain(_read_yaml(p).get("mcp_servers"), sid), "~/.hermes/config.yaml"
+    return False, False, host
+
+
+def _t3_injected_active(spec: dict | None = None, home: Path | None = None) -> bool:
+    if not (spec or {}).get("t3_builtin"):
+        return False
+    h = home or Path.home()
+    return (h / ".t3").is_dir() and bool(os.environ.get("T3_ACP_MCP_NODE") or os.environ.get("T3_CODE_SESSION"))
+
+
+def _mcp_server_check(sid: str, spec: dict | None = None):
+    """Verify one managed MCP server across all installed hosts (offline).
+    Recognizes host-injected servers (e.g. T3 builtin) so doctor never warns falsely."""
     home = Path.home()
-    hits = []
+    hosts = (spec or {}).get("hosts") or list(harness.MCP_HOSTS)
+    present_labels, missing_hosts, installed_count = [], [], 0
+    for h in hosts:
+        inst, has, label = _host_has_mcp(h, sid, home)
+        if inst:
+            installed_count += 1
+            if has:
+                present_labels.append(label)
+            else:
+                missing_hosts.append(h)
+        elif has:
+            present_labels.append(label)
+    t3_active = _t3_injected_active(spec, home)
+    t3_note = " + t3-builtin" if t3_active else ""
+    cmd = (spec or {}).get("command")
+    cmd_missing = bool(cmd and not (_which(cmd) or Path(cmd).is_file()))
+    if not installed_count and not present_labels:
+        if t3_active:
+            return True, f"provided by T3 builtin ({sid})"
+        return False, f"not configured ({sid}) -> run: wsl-t3 sync"
+    if missing_hosts:
+        if present_labels:
+            return False, f"configured in {', '.join(present_labels)}; missing on {', '.join(missing_hosts)}{t3_note} -> run: wsl-t3 sync"
+        return False, f"not configured ({sid} missing on {', '.join(missing_hosts)}{t3_note}) -> run: wsl-t3 sync"
+    if cmd_missing:
+        return False, f"configured in {', '.join(present_labels)} but command `{cmd}` not found on PATH"
+    return True, f"configured in {', '.join(present_labels)}{t3_note}"
 
-    def has(servers):
-        return isinstance(servers, dict) and any(
-            "context7" in k.lower() or "context7" in json.dumps(v).lower() for k, v in servers.items())
 
-    st = _read_json(home / ".claude/settings.json")
-    if has(st.get("mcpServers")) or any("context7" in str(k).lower() for k in (st.get("enabledPlugins") or {})):
-        hits.append("~/.claude/settings.json")
-    cj = _read_json(home / ".claude.json")
-    projects = cj.get("projects")
-    projects = projects if isinstance(projects, dict) else {}
-    if has(cj.get("mcpServers")) or any(
-            has(pv.get("mcpServers")) for pv in projects.values() if isinstance(pv, dict)):
-        hits.append("~/.claude.json")
-    if has(_read_json(home / ".gemini/config/mcp_config.json").get("mcpServers")):
-        hits.append("~/.gemini/config/mcp_config.json")
-    if hits:
-        return True, "configured in " + ", ".join(hits)
-    return False, "not configured -> claude mcp add context7 -- npx -y @upstash/context7-mcp"
+def _context7_check():
+    return _mcp_server_check("context7", {"t3_builtin": True, "hosts": list(harness.MCP_HOSTS)})
 
 
 def _guardrail_hooks_check():
@@ -280,14 +361,22 @@ def checks(cfg, offline=False):
         add("ocr (carousels)", False, "missing -> uv sync", warn=True)
     try:
         b = judge.resolve(cfg)
-        if b["name"] in judge.PRESETS:
+        if b["name"] == "claude_cli":
+            st = judge.claude_cli_auth_status()
+            if st.get("loggedIn"):
+                plan = st.get("planTier") or st.get("subscriptionType") or "oauth"
+                method = st.get("authMethod") or "claude.ai"
+                add("judge backend", True, f"claude_cli:{b['model']} (auth={method}, plan={plan})")
+            else:
+                add("judge backend", False, f"claude_cli not logged in ({st.get('reason', 'loggedOut')}) -> run: claude auth login", warn=True)
+        elif b["name"] in judge.PRESETS:
             add("judge backend", True, f"{b['name']}:{b['model']} via {b['base_url']}")
             if b["key_env"] and not b["key"]:
                 add("judge api key", False, f"{b['key_env']} unset -> falls back to heuristic", warn=True)
         else:
             auto = (cfg["llm"].get("backend") or "auto") == "auto"
             add("judge backend", not (auto and b["name"] == "heuristic"),
-                f"{b['name']} (0 tokens)" + ("; set OPENROUTER_API_KEY or ANTHROPIC_API_KEY, or llm.backend, for LLM verdicts" if auto else ""), warn=True)
+                f"{b['name']} (0 tokens)" + ("; set OPENROUTER_API_KEY / ANTHROPIC_API_KEY, or log in via `claude auth login`, for LLM verdicts" if auto else ""), warn=True)
     except ValueError as e:
         add("judge backend", False, str(e))
     n, doms, age, stale = profiles.status(cfg)
@@ -309,6 +398,14 @@ def checks(cfg, offline=False):
         except Exception as e:  # a stack check must never crash doctor
             ok, detail = False, f"check error: {str(e)[:100]}"
         add(name, ok, detail, warn=True)
+    for sid, spec in harness.load_mcp_servers(cfg).items():
+        if sid == "context7":
+            continue
+        try:
+            ok, detail = _mcp_server_check(sid, spec)
+        except Exception as e:
+            ok, detail = False, f"check error: {str(e)[:100]}"
+        add(f"mcp {sid}", ok, detail, warn=True)
     try:
         sh_rules = prompt_shim.load_rules(prompt_shim.rules_path(cfg))
         en_i = sum(1 for i in sh_rules["intents"].values() if i["enabled"])
@@ -321,8 +418,38 @@ def checks(cfg, offline=False):
             f"intents={en_i} practices={en_p} jev={sh_rules['jev']['mode']} "
             f"jev_key={'ok' if jev_key_ok else 'missing'} cache_rows={cs['rows']} max_tok={sh_rules['max_injected_tokens']}",
         )
+        # Lightweight offline silent-gap warning when shim_inject.jsonl exists in state_dir.
+        try:
+            from . import shim_review
+            if shim_review.inject_log_path(cfg).is_file():
+                since = time.time() - 14 * 86400
+                srows = shim_review.read_injections(cfg, since_ts=since)
+                gaps = shim_review.silent_hook_gaps(cfg, srows, sh_rules, since_ts=since)
+                bad_hosts = [
+                    f"{h}({hs['logged']}/{hs['expected']})"
+                    for h, hs in sorted((gaps.get("hosts") or {}).items())
+                    if hs.get("expected", 0) >= shim_review.SILENT_GAP_MIN_EXPECTED and (hs.get("delivery_rate") or 0.0) < 0.5
+                ]
+                if bad_hosts:
+                    add("shim delivery", False, f"silent hook gap on {', '.join(bad_hosts)} -> run: wsl-t3 shim utilization", warn=True)
+                elif gaps.get("hosts"):
+                    ok_hosts = [f"{h}({hs['logged']}/{hs['expected']})" for h, hs in sorted(gaps["hosts"].items()) if hs.get("expected", 0) > 0]
+                    if ok_hosts:
+                        add("shim delivery", True, ", ".join(ok_hosts))
+        except Exception:
+            pass
     except Exception as e:
         add("prompt shim", False, f"invalid rules: {str(e)[:120]}")
+    try:
+        from . import memory as mem_mod
+        mp = mem_mod.db_path()
+        if mp.is_file():
+            mst = mem_mod.MemoryGraph(mp).stats()
+            add("shared memory", True, f"entities={mst['entities']} rels={mst['relations']} obs={mst['observations']} ({mp})")
+        else:
+            add("shared memory", True, f"ready (no DB yet: {mp})")
+    except Exception as e:
+        add("shared memory", False, f"db unreadable: {str(e)[:100]}", warn=True)
     want = (cfg.get("telemetry") or {}).get("embedder", "auto")
     have_fe = importlib.util.find_spec("fastembed") is not None  # find_spec: importing loads onnxruntime
     if have_fe:
