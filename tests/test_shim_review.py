@@ -421,3 +421,34 @@ def test_config_sources_glob_is_honoured(tmp_path, monkeypatch):
     srcs = [{"host": "pi", "glob": str(tmp_path / "src" / "*.jsonl")}]
     c = shim_review.compliance([_hev("cfg-sid", "cfg q", "pi")], projects_dir=tmp_path / "none", sources=srcs)
     assert (c["checked_turns"], c["compliant_turns"]) == (1, 1)
+
+
+def test_malformed_numeric_telemetry_fields_do_not_crash(cfg, tmp_path, monkeypatch):
+    # Non-numeric tokens/ts in the injection log (hand edits, schema drift) must be coerced, not raise.
+    log = shim_review.inject_log_path(cfg)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    good = {"ts": 2000.0, "host": "claude", "session_id": "s1", "turn_sha": "a", "source": "yaml",
+            "intents": ["fix_bug"], "practices": ["repro_first"], "tokens": 120}
+    bad = {"ts": "abc", "host": "claude", "session_id": "s2", "turn_sha": "b", "source": "yaml",
+           "intents": ["fix_bug"], "practices": ["repro_first"], "tokens": "abc"}
+    log.write_text(json.dumps(good) + "\n" + json.dumps(bad) + "\n")
+    rows = shim_review.read_injections(cfg, since_ts=0.0)
+    assert len(rows) == 2
+    assert [r["session_id"] for r in shim_review.read_injections(cfg, since_ts=1000.0)] == ["s1"]
+    # a bad token count is treated as zero: the turn is not counted as injected
+    events = [{"session_id": "s2", "tokens": "abc"}, {"session_id": "s1", "tokens": "7"}]
+    c = shim_review.compliance(events, assistant_replies={"s1": ["Active practices: X\nok"], "s2": ["Active practices: X"]})
+    assert (c["checked_turns"], c["compliant_turns"]) == (1, 1)
+    util = shim_review.element_utilization_and_adherence(cfg, rows, prompt_shim.load_rules(), projects_dir=tmp_path / "none", sources=[])
+    assert util["prompts"] == 2 and util["adherence"] == {}
+
+
+def test_ponytail_default_adherence_requires_explicit_skips_line():
+    probe = shim_review._probe_adherence
+    assert probe("ponytail_default", "Active practices: Ponytail\nDone.", []) is True
+    assert probe("ponytail_default", "Done.\nSkips: lint (no config present).", []) is True
+    assert probe("ponytail_default", "Done.\n- Skipped: browser check", []) is True
+    # a passing mention of "skip" in the body is not an end-of-reply skips line
+    assert probe("ponytail_default", "I did not skip the tests, they pass.", []) is False
+    assert probe("ponytail_default", "We could skip this in future.\nAll green.", []) is False
+    assert probe("ponytail_default", "Fixed it.", []) is False

@@ -208,3 +208,69 @@ def test_import_markdown_dir_skips_secret_named_file_and_continues(tmp_path):
     res = g.import_markdown_dir(src, source_host="claude")
     assert res["imported"] == 1 and res["skipped_secret"] == 1
     assert [e["name"] for e in g.search("Useful")] == ["b_ok"]
+
+
+def test_prune_closes_relations_and_traverse_skips_pruned_nodes(tmp_path):
+    import sqlite3
+    g = memory.MemoryGraph(tmp_path / "memory.db")
+    a = g.upsert_entity("alpha")
+    b = g.upsert_entity("bravo")
+    c = g.upsert_entity("charlie")
+    g.add_relation(a["id"], "links_to", b["id"])
+    g.add_relation(b["id"], "links_to", c["id"])
+    conn = sqlite3.connect(str(g.path))
+    conn.execute("UPDATE entities SET updated_ts = 1.0 WHERE id = ?", (b["id"],))
+    conn.commit()
+    conn.close()
+    assert g.prune(stale_days=90)["entity_ids"] == [b["id"]]
+    # pruning soft-deletes the entity's relations as well
+    assert g.detail(b["id"])["relations"] == []
+    assert {n["id"] for n in g.traverse(a["id"], depth=3)["nodes"]} == {a["id"]}
+    # a pruned node that gets a fresh relation must still not be returned by traverse
+    g.add_relation(a["id"], "links_to", b["id"])
+    l2 = g.traverse(a["id"], depth=3)
+    assert b["id"] not in {n["id"] for n in l2["nodes"]}
+    assert all(ed["dst_id"] != b["id"] for ed in l2["edges"])
+    # a pruned root is treated as unknown, like search() does
+    with pytest.raises(KeyError):
+        g.traverse(b["id"])
+
+
+def test_reimport_edited_note_supersedes_old_text(tmp_path):
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    g = memory.MemoryGraph(tmp_path / "memory.db")
+    f = notes / "style.md"
+    f.write_text("# Style\nAlways use uv instead of pip.\n")
+    g.import_markdown_dir(notes, source_host="claude")
+    f.write_text("# Style\nAlways use uv run instead of pip.\n")
+    res = g.import_markdown_dir(notes, source_host="claude")
+    assert res["imported"] == 1
+    active = [o["fact"] for o in g.detail("note:style")["observations"]]
+    assert active == ["# Style Always use uv run instead of pip."]
+    assert g.stats()["superseded_observations"] == 1
+    # re-importing an unchanged file is a no-op: no churn, no new superseded rows
+    g.import_markdown_dir(notes, source_host="claude")
+    assert len(g.detail("note:style")["observations"]) == 1
+    assert g.stats()["superseded_observations"] == 1
+
+
+def test_add_observation_dedupe_check_is_serialized_with_insert(tmp_path):
+    import sqlite3
+    import threading
+    import time
+    g = memory.MemoryGraph(tmp_path / "memory.db")
+    e = g.upsert_entity("race")
+    # Another writer inserts the same fact and holds the write lock briefly. A correct add_observation
+    # must wait for that transaction before its duplicate check, then return the existing row.
+    blocker = sqlite3.connect(str(g.path), isolation_level=None)
+    blocker.execute("BEGIN IMMEDIATE")
+    blocker.execute("INSERT INTO observations(entity_id, fact, valid_from, created_ts) VALUES (?, 'same fact', 1.0, 1.0)", (e["id"],))
+    t = threading.Thread(target=g.add_observation, args=(e["id"], "same fact"))
+    t.start()
+    time.sleep(0.3)
+    blocker.execute("COMMIT")
+    blocker.close()
+    t.join(10)
+    assert not t.is_alive()
+    assert len(g.detail(e["id"])["observations"]) == 1

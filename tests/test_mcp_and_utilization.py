@@ -197,3 +197,28 @@ def test_load_mcp_servers_skips_incomplete_doppler_block_with_warning(cfg, tmp_p
     assert loaded["good"]["command"] == "c"
     err = capsys.readouterr().err
     assert "'no_config'" in err and "'no_project'" in err and "skipped" in err
+
+
+def test_codex_merge_self_heals_when_managed_end_marker_was_deleted():
+    # Regression: a hand-deleted END marker used to leave the old table behind, so the next merge appended a
+    # duplicate [mcp_servers.<id>] header, failed tomllib validation, and warned on every run.
+    svrs = {"wsl-t3-memory": {"id": "wsl-t3-memory", "command": "/repo/.venv/bin/python", "args": ["-m", "wsl_t3.memory_mcp"],
+                              "env": {"FOO": "bar"}, "hosts": ["codex"]}}
+    managed = {}
+    merged = harness.merge_toml_mcp('[profiles.work]\nmodel = "x"\n', svrs, "codex", managed=managed)
+    broken = merged.replace("# END wsl-t3 managed mcp_servers.wsl-t3-memory\n", "")
+    assert "# END" not in broken and "# BEGIN wsl-t3 managed mcp_servers.wsl-t3-memory" in broken
+    warnings = []
+    healed = harness.merge_toml_mcp(broken, svrs, "codex", managed=managed, warn=warnings.append)
+    assert warnings == []
+    parsed = tomllib.loads(healed)
+    assert parsed["mcp_servers"]["wsl-t3-memory"]["env"]["FOO"] == "bar"
+    assert parsed["profiles"]["work"]["model"] == "x"
+    assert healed.count("[mcp_servers.wsl-t3-memory]") == 1
+    assert healed.count("# BEGIN wsl-t3 managed mcp_servers.wsl-t3-memory") == 1
+    # rollback also works on the damaged block and keeps the user's table
+    rolled = harness.merge_toml_mcp(broken, {}, "codex", managed=managed)
+    parsed_r = tomllib.loads(rolled)
+    assert "wsl-t3-memory" not in parsed_r.get("mcp_servers", {})
+    assert parsed_r["profiles"]["work"]["model"] == "x"
+    assert "wsl-t3 managed" not in rolled

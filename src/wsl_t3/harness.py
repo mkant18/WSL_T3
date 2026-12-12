@@ -606,7 +606,29 @@ def _strip_toml_managed_block(text: str, sid: str) -> str:
         rf"\n?# BEGIN wsl-t3 managed mcp_servers\.{re.escape(sid)}\n.*?# END wsl-t3 managed mcp_servers\.{re.escape(sid)}\n?",
         re.S,
     )
-    return pat.sub("\n", text)
+    out = pat.sub("\n", text)
+    # Fallback when the END marker was hand-deleted: drop the BEGIN marker and the table(s) it opened, i.e. the
+    # server's own [mcp_servers.<id>] / [mcp_servers.<id>.env] headers and their key = value lines. Scanning stops
+    # at the first comment, blank line, or any other table header, so user content after the block survives.
+    begin = f"# BEGIN wsl-t3 managed mcp_servers.{sid}"
+    own_hdr = re.compile(rf"\[mcp_servers\.{re.escape(_toml_key(sid))}(?:\.env)?\]")
+    lines = out.split("\n")
+    kept: list[str] = []
+    i = 0
+    while i < len(lines):
+        if lines[i].strip() == begin and i + 1 < len(lines) and own_hdr.fullmatch(lines[i + 1].strip()):
+            j = i + 1
+            while j < len(lines):
+                s = lines[j].strip()
+                if own_hdr.fullmatch(s) or (s and not s.startswith(("[", "#")) and "=" in s):
+                    j += 1
+                    continue
+                break
+            i = j
+            continue
+        kept.append(lines[i])
+        i += 1
+    return "\n".join(kept)
 
 
 def merge_toml_mcp(existing_text: str, servers: dict, host: str = "codex", managed=None, warn=None) -> str:

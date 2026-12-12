@@ -300,7 +300,7 @@ def main(argv=None):
     sh_rv.add_argument("--candidate", default=None, help="staged candidate rules YAML to gate instead of the live rules")
     sh_rv.add_argument("--corpus", default=None, help="labeled JSONL (default fixtures/shim_corpus/shim_corpus.jsonl)")
     sh_rv.add_argument("--json", action="store_true")
-    sh_vr = sh_sub.add_parser("verify", help="verify 100% element coverage, cwd/ponytail rules, and all 5 host adapters")
+    sh_vr = sh_sub.add_parser("verify", help="verify 100%% element coverage, cwd/ponytail rules, and all 5 host adapters")
     sh_vr.add_argument("--corpus", default=None)
     sh_vr.add_argument("--json", action="store_true")
     sh_ut = sh_sub.add_parser("utilization", help="show per-element firing, silent host hook gaps, and behavioral adherence")

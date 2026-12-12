@@ -5,11 +5,25 @@ Feeds `wsl-t3 shim review` and the SHIM block of `wsl-t3 audit --prepare`. Reads
 from __future__ import annotations
 
 import json
+import math
+import re
 import time
 from pathlib import Path
 from typing import Any
 
 from . import prompt_shim, tokens
+
+# End-of-reply skips line the ponytail instruction asks for (e.g. "Skips: ...", "- Skipped: ...").
+_SKIPS_LINE = re.compile(r"^\s*(?:[-*]\s+)?\**skip(?:s|ped)?\**\s*:", re.IGNORECASE)
+
+
+def _num(v: Any) -> float:
+    """Telemetry numbers are untrusted: anything that is not a finite number counts as zero."""
+    try:
+        f = float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return f if math.isfinite(f) else 0.0
 
 PRACTICE_MAX_TOKENS = 40
 MIN_SESSIONS = 5           # per side, before an effect delta is reported
@@ -167,7 +181,7 @@ def compliance(events: list[dict[str, Any]], *, assistant_replies: dict[str, lis
     injected: dict[str, list[dict[str, Any]]] = {}
     for e in events:
         sid = str(e.get("session_id") or "")
-        if sid and int(e.get("tokens") or 0) > 0:
+        if sid and _num(e.get("tokens")) > 0:
             injected.setdefault(sid, []).append(e)
     replies = assistant_replies
     if replies is None:
@@ -340,7 +354,7 @@ def read_injections(cfg: dict, since_ts: float = 0.0) -> list[dict[str, Any]]:
             r = json.loads(line)
         except ValueError:
             continue
-        if isinstance(r, dict) and float(r.get("ts") or 0) >= since_ts:
+        if isinstance(r, dict) and _num(r.get("ts")) >= since_ts:
             rows.append(r)
     return rows
 
@@ -433,8 +447,8 @@ def _probe_adherence(element: str, reply_text: str, tools: list[str]) -> bool | 
     if element == "ui_real_browser":
         return any(any(k in t for k in ("browser", "preview_", "screenshot", "playwright")) for t in tl)
     if element == "ponytail_default":
-        low = (reply_text or "").lower()
-        return _is_assistant_reply_compliant(reply_text) or "skip" in low
+        tail = [ln for ln in (reply_text or "").splitlines() if ln.strip()][-3:]
+        return _is_assistant_reply_compliant(reply_text) or any(_SKIPS_LINE.match(ln) for ln in tail)
     return None
 
 
@@ -608,7 +622,7 @@ def element_utilization_and_adherence(cfg: dict, rows: list[dict[str, Any]], rul
         for dr in r.get("budget_dropped") or []:
             by_dropped[dr] = by_dropped.get(dr, 0) + 1
         sid = str(r.get("session_id") or "")
-        if sid and int(r.get("tokens") or 0) > 0:
+        if sid and _num(r.get("tokens")) > 0:
             injected_by_sid.setdefault(sid, []).append(r)
 
     # Locate transcripts for injected sessions and run behavioral adherence probes.

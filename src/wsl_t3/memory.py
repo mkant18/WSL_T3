@@ -266,14 +266,17 @@ class MemoryGraph:
         conf = max(0.0, min(1.0, float(confidence)))
         conn = self._connect()
         try:
-            with conn:
-                if not conn.execute("SELECT 1 FROM entities WHERE id = ?", (entity_id,)).fetchone():
+            # BEGIN IMMEDIATE takes the write lock before the duplicate check, so two writers cannot both miss the dup.
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                if not conn.execute("SELECT 1 FROM entities WHERE id = ? AND valid_to IS NULL", (entity_id,)).fetchone():
                     raise ValueError(f"unknown entity_id: {entity_id!r}; upsert entity first")
                 dup = conn.execute(
                     "SELECT * FROM observations WHERE entity_id = ? AND fact = ? AND valid_to IS NULL",
                     (entity_id, clean_fact),
                 ).fetchone()
                 if dup:
+                    conn.commit()
                     return dict(dup)
                 cur = conn.execute(
                     """
@@ -285,6 +288,10 @@ class MemoryGraph:
                 conn.execute("UPDATE entities SET updated_ts = ? WHERE id = ?", (now, entity_id))
                 self._reindex_entity(conn, entity_id)
                 row = dict(conn.execute("SELECT * FROM observations WHERE id = ?", (cur.lastrowid,)).fetchone())
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
             return row
         finally:
             conn.close()
@@ -470,7 +477,7 @@ class MemoryGraph:
         rt_filter = [re.sub(r"[^a-z0-9_-]+", "_", r.strip().lower()) for r in (rel_types or []) if r and r.strip()]
         conn = self._connect()
         try:
-            if not conn.execute("SELECT 1 FROM entities WHERE id = ?", (entity_id,)).fetchone():
+            if not conn.execute("SELECT 1 FROM entities WHERE id = ? AND valid_to IS NULL", (entity_id,)).fetchone():
                 raise KeyError(f"unknown entity_id: {entity_id!r}")
 
             edge_parts = []
@@ -496,6 +503,7 @@ class MemoryGraph:
                     SELECT e.b, w.hop + 1, w.path || e.b || '|', e.rel_type, e.src_id, e.dst_id, e.weight, e.evidence
                     FROM walk w
                     JOIN all_edges e ON e.a = w.node_id
+                    JOIN entities x ON x.id = e.b AND x.valid_to IS NULL
                     WHERE w.hop < ?
                       AND instr(w.path, '|' || e.b || '|') = 0
                       {rt_clause}
@@ -509,7 +517,7 @@ class MemoryGraph:
             node_ids = list(dict.fromkeys(r["node_id"] for r in rows))
             nodes = []
             for nid in node_ids:
-                ent = conn.execute("SELECT id, type, name, summary, scope FROM entities WHERE id = ?", (nid,)).fetchone()
+                ent = conn.execute("SELECT id, type, name, summary, scope FROM entities WHERE id = ? AND valid_to IS NULL", (nid,)).fetchone()
                 if ent:
                     nodes.append(dict(ent))
             edges = []
@@ -566,6 +574,10 @@ class MemoryGraph:
                 with conn:
                     for eid in ids:
                         conn.execute("UPDATE entities SET valid_to = ? WHERE id = ?", (now, eid))
+                        conn.execute(
+                            "UPDATE relations SET valid_to = ? WHERE valid_to IS NULL AND (src_id = ? OR dst_id = ?)",
+                            (now, eid, eid),
+                        )
                         self._reindex_entity(conn, eid)
             return {"stale_days": stale_days, "dry_run": dry_run, "pruned": len(ids), "entity_ids": ids}
         finally:
@@ -592,6 +604,7 @@ class MemoryGraph:
                 skipped_secret += 1
                 continue
             first_line = next((l.lstrip("# ").strip() for l in text.splitlines() if l.strip()), md.stem)
+            source_session = md.relative_to(base).as_posix()
             try:
                 ent = self.upsert_entity(
                     name=md.stem,
@@ -600,13 +613,36 @@ class MemoryGraph:
                     scope=scope,
                     source_host=source_host,
                 )
-                self.add_observation(ent["id"], text[:1000], source_host=source_host)
+                self._sync_imported_note(ent["id"], text[:1000], source_host=source_host, source_session=source_session)
             except SecretRejectedError:
                 # e.g. a file name carrying a credential pattern: skip this file, keep importing the rest.
                 skipped_secret += 1
                 continue
             imported += 1
         return {"imported": imported, "skipped_secret": skipped_secret, "source": str(base)}
+
+    def _sync_imported_note(self, entity_id: str, text: str, *, source_host: str, source_session: str) -> None:
+        """Make the active observations from one source file equal its current text.
+
+        Observations are keyed by (entity, source_host, source_session=relative file path). An edited note supersedes
+        the previous text (no-op when unchanged); a new file is a plain insert.
+        """
+        clean = " ".join(text.split()).strip()
+        conn = self._connect()
+        try:
+            prior = [dict(r) for r in conn.execute(
+                "SELECT id, fact FROM observations WHERE entity_id = ? AND source_host = ? AND source_session = ? AND valid_to IS NULL ORDER BY id",
+                (entity_id, source_host.strip(), source_session),
+            ).fetchall()]
+        finally:
+            conn.close()
+        if any(p["fact"] == clean for p in prior):
+            return
+        if not prior:
+            self.add_observation(entity_id, clean, source_host=source_host, source_session=source_session)
+            return
+        for old in prior:
+            self.supersede_observation(old["id"], clean, reason="", source_host=source_host, source_session=source_session)
 
     def stats(self) -> dict[str, Any]:
         conn = self._connect()
