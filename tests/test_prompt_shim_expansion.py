@@ -885,6 +885,16 @@ def test_skill_hints_fail_open_when_no_skill_dirs(tmp_path, monkeypatch):
     assert set(res["skill_hints"]) == {"writing-plans", "brainstorming", "prompt-craft"}
 
 
+def test_skill_hints_count_hermes_productivity_skills_as_installed(tmp_path, monkeypatch):
+    # config.yaml lists ~/.hermes/skills/productivity as a skill host; a skill installed only there is installed.
+    monkeypatch.delenv("WSL_T3_SHIM_ALL_HINTS", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".agents/skills/brainstorming").mkdir(parents=True)
+    (tmp_path / ".hermes/skills/productivity/prompt-craft").mkdir(parents=True)
+    res = prompt_shim.evaluate("create a plan and write a prompt for the agent", rules=_hint_rules(), offline=True, mode_override="off")
+    assert res["skill_hints"] == ["brainstorming", "prompt-craft"]
+
+
 def test_silent_gap_does_not_credit_other_host_for_same_prompt(tmp_path):
     # A turn logged by one host must not mark an identical prompt on a different host as delivered.
     import hashlib

@@ -124,7 +124,7 @@ def dedupe_hints(hints: Any) -> list[str]:
     return out
 
 
-_SKILL_DIRS = (".agents/skills", ".claude/skills", ".codex/skills", ".pi/agent/skills")
+_SKILL_DIRS = (".agents/skills", ".claude/skills", ".codex/skills", ".pi/agent/skills", ".hermes/skills/productivity")
 
 
 def only_installed(hints: list[str]) -> list[str]:
