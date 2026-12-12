@@ -24,6 +24,7 @@ Every agent knows WSL_T3 manages its harness, and every change to that harness i
 **Phase 2: Implemented**
 - CLI: `wsl-t3 log sync` / `status` / `cluster`, `wsl-t3 audit [--prepare]`, `wsl-t3 audit-finalize`, `wsl-t3 audit-dismiss`, and `wsl-t3 evaluate`.
 - Skill & hook: `skills/wsl-t3-audit/SKILL.md` (`/wsl-t3-audit`) and non-blocking `SessionEnd` hook `harness/hooks/telemetry-sync.json`.
+- Shim review: `wsl-t3 shim review [--days N] [--candidate YAML] [--corpus JSONL]` (0 LLM tokens) lints practice token budgets, replays a labeled corpus (precision/recall, FP on negatives), summarises `$STATE/shim_inject.jsonl` (metadata-only, written by the shim hook; `WSL_T3_SHIM_NO_LOG=1` disables) and compares friction/win for sessions with vs without each practice. A <=200-token SHIM REVIEW block rides in the `audit --prepare` packet. YAML changes ship as PRs, gated by `--candidate`.
 - Notices ("audit due", "patch DEGRADED") are computed on every sync and shown by `wsl-t3 log status` and non-quiet `wsl-t3 log sync`.
 - `wsl-t3 evaluate` computes the verdict (IMPROVED / DEGRADED / INSUFFICIENT_DATA) and recommends the rollback command.
 

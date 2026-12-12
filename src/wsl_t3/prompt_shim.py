@@ -584,6 +584,31 @@ def evaluate(
     }
 
 
+def log_injection(host: str, payload: dict[str, Any], prompt: str, res: dict[str, Any], rules: dict[str, Any]) -> None:
+    """Append one metadata-only line (no prompt text) to $STATE/shim_inject.jsonl so `wsl-t3 shim review` can
+    attribute friction/win to practices. Fail-open; disable with WSL_T3_SHIM_NO_LOG=1."""
+    if os.environ.get("WSL_T3_SHIM_NO_LOG"):
+        return
+    try:
+        state = Path(os.environ.get("WSL_T3_STATE_DIR") or ROOT / "state")
+        state.mkdir(parents=True, exist_ok=True)
+        row = {
+            "ts": round(time.time(), 1),
+            "host": host,
+            "session_id": str(payload.get("session_id") or payload.get("sessionId") or ""),
+            "turn_sha": hashlib.sha1(prompt.encode("utf-8", "replace")).hexdigest()[:12],
+            "source": res["source"],
+            "intents": res["intents"],
+            "practices": res["active_practices"],
+            "suppressed": res["suppressed_practices"],
+            "rules_hash": rules.get("hash", ""),
+        }
+        with open(state / "shim_inject.jsonl", "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, separators=(",", ":")) + "\n")
+    except Exception:  # noqa: BLE001 - hooks must never fail
+        pass
+
+
 def _empty_result(source: str, t0: float) -> dict[str, Any]:
     return {
         "matched": False,
@@ -634,10 +659,13 @@ def handle_host_payload(host: str, raw_stdin: str, *, rules: dict[str, Any] | No
     if not prompt.strip():
         return {}
 
+    if rules is None:
+        rules = load_rules()
     res = evaluate(prompt, rules=rules, offline=offline)
     text = res["text"]
     if host == "raw":
         return res
+    log_injection(host, payload, prompt, res, rules)
     if not text:
         return {}
     if host in ("claude", "codex"):

@@ -14,3 +14,9 @@ def cfg(tmp_path, monkeypatch):
     monkeypatch.setenv("WSL_T3_PROJECTS_ROOT", str(fixture_projects.build(tmp_path / "projects")))
     from wsl_t3 import config
     return config.load()
+
+
+@pytest.fixture(autouse=True)
+def _no_shim_log(monkeypatch):
+    """Keep host-payload tests from appending to the real $STATE/shim_inject.jsonl."""
+    monkeypatch.setenv("WSL_T3_SHIM_NO_LOG", "1")

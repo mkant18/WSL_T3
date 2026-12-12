@@ -5,6 +5,7 @@ import datetime
 import json
 import sys
 import time
+from pathlib import Path
 
 from . import acquire as acq
 from . import apply as applymod
@@ -294,6 +295,11 @@ def main(argv=None):
     sh_en.add_argument("name")
     sh_di = sh_sub.add_parser("disable", help="disable a practice or intent in prompt_practices.yaml")
     sh_di.add_argument("name")
+    sh_rv = sh_sub.add_parser("review", help="deterministic shim review: budget, corpus replay, injection log, per-practice effect")
+    sh_rv.add_argument("--days", type=int, default=14)
+    sh_rv.add_argument("--candidate", default=None, help="staged candidate rules YAML to gate instead of the live rules")
+    sh_rv.add_argument("--corpus", default=None, help="labeled JSONL (default fixtures/shim_corpus/shim_corpus.jsonl)")
+    sh_rv.add_argument("--json", action="store_true")
     sh_sub.add_parser("clear-cache", help="clear the L2 Jev prompt-shim SQLite cache")
     args = ap.parse_args(argv)
     cfg = config.load()
@@ -466,6 +472,12 @@ def main(argv=None):
             except KeyError as e:
                 raise SystemExit(str(e))
             print(f"{res['section']}.{res['name']} -> enabled={res['enabled']} ({res['path']})")
+            return 0
+        if args.shim_cmd == "review":
+            from . import shim_review
+            res = shim_review.review(cfg, days=args.days, rules_path=Path(args.candidate) if args.candidate else None,
+                                     corpus=Path(args.corpus) if args.corpus else None)
+            print(json.dumps(res, indent=2, default=str) if args.json else shim_review.render_text(res))
             return 0
         if args.shim_cmd == "clear-cache":
             res = prompt_shim.clear_cache()
