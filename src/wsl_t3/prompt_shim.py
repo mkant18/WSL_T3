@@ -528,8 +528,18 @@ def _session_open(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
+# A control is a directive only when it opens a line/sentence (optionally after "please", "then", "back to", ...)
+# and, for the bare-word forms, stands alone (end of line/sentence or followed by please/then/...). Questions and
+# mentions inside other sentences ("How do I leave normal mode?") therefore never flip the session level.
+_PONYTAIL_DIRECTIVE_PREFIX = (
+    r"(?:^|[\n.!?;,:]\s*|\b(?:please|then|and|back\s+to|go\s+back\s+to|switch\s+to|return\s+to)\s+)"
+)
+_PONYTAIL_DIRECTIVE_TRAILER = r"(?=\s*(?:(?:please|now|again|thanks)\b|then\b|[.!,;]|$))"
 _PONYTAIL_CONTROL_RE = re.compile(
-    r"(?:^|(?<=\s))/ponytail\s+(?P<level>full|lite|ultra|off)\b|(?P<stop>\bstop\s+ponytail\b|\bnormal\s+mode\b)", re.I
+    _PONYTAIL_DIRECTIVE_PREFIX
+    + r"(?:/ponytail\s+(?P<level>full|lite|ultra|off)\b"
+    + r"|(?P<stop>(?:stop\s+ponytail|normal\s+mode)\b)" + _PONYTAIL_DIRECTIVE_TRAILER + ")",
+    re.I | re.M,
 )
 
 
@@ -758,7 +768,9 @@ def evaluate(
     active, suppressed = filter_opt_outs(text, cand_pids, rules)
     active = [practice_for_level(p, level) for p in active]
     packed = pack_practices(all_intents, active, rules["max_injected_tokens"], hints)
-    rendered = _render_block(all_intents, packed, hints) if packed else ""
+    # Hints render whenever an intent matched, even with no practice packed, as long as the hint-only block fits.
+    hints_fit = bool(hints) and tokmod.count(_render_block(all_intents, [], hints)) <= rules["max_injected_tokens"]
+    rendered = _render_block(all_intents, packed, hints) if (packed or hints_fit) else ""
     kept = {p["id"] for p in packed}
     dropped = [p["id"] for p in active if p["id"] not in kept]
     source = (

@@ -182,6 +182,44 @@ def test_guard_allows_benign_disk_and_permission_commands(cmd):
     assert guard.check_command(cmd, "/") is None, cmd
 
 
+@pytest.mark.parametrize("cmd", [
+    "if true; then rm -rf /; fi", "! rm -rf /", "{ rm -rf /; }", "while true; do rm -rf /; done", "until false; do rm -rf ~; done",
+    "if false; then echo; else rm -rf $HOME; fi", "if true; then\n  rm -rf /\nfi", "! ! rm -rf /", "if ! rm -rf ~; then echo x; fi",
+    "if true; then if true; then rm -rf /; fi; fi",
+])
+def test_guard_blocks_rm_behind_shell_keywords(cmd):
+    assert guard.check_command(cmd, "/") is not None, cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "rm -rf /home/micha", "rm -rf /home", "rm -rf ~/..", "rm -rf $HOME/..", "rm -rf ${HOME}/../", "rm -rf ~/../micha", "rm -rf /home/micha/..",
+])
+def test_guard_blocks_home_dir_and_its_parents(cmd, monkeypatch):
+    monkeypatch.setenv("HOME", "/home/micha")
+    assert guard.check_command(cmd, "/") is not None, cmd
+
+
+@pytest.mark.parametrize("cmd", [
+    "rm -rf ~/some/project/build", "rm -rf ./node_modules", "rm -rf ~/projects/app/dist", "if true; then rm -rf ./build; fi",
+    "! git status", "{ rm -rf ./build; }", "while false; do rm -rf ./tmp; done", "rm -rf ./build && git push origin feature",
+])
+def test_guard_allows_safe_rm_after_fixes(cmd):
+    assert guard.check_command(cmd, "/") is None, cmd
+
+
+def test_guard_cd_prefix_changes_protected_branch_cwd(on_main, on_feature):
+    assert guard.check_command(f"cd {on_main} && git push --force", "/") is not None
+    assert guard.check_command(f"cd {on_main}; git push -f origin main", "/") is not None
+    assert guard.check_command(f"cd {on_feature} && git push --force-with-lease origin feature/x", "/") is None
+    assert guard.check_command(f"cd {on_feature} && git push origin feature", str(on_main)) is None, "cd overrides cwd"
+    assert guard.check_command(f"cd {on_feature} && rm -rf ./build", str(on_main)) is None
+
+
+def test_guard_safe_commands_still_pass(on_feature):
+    for c in ("rm -rf ./build", "git push origin feature", "git push origin feature/x", "cd / && rm -rf ./build"):
+        assert guard.check_command(c, str(on_feature)) is None, c
+
+
 def test_guard_exit_codes_and_message():
     r = run_hook(GUARD, bash("rm -rf /"))
     assert r.returncode == 2 and r.stdout == ""

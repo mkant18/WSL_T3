@@ -231,8 +231,10 @@ def _context7_check():
     if has(st.get("mcpServers")) or any("context7" in str(k).lower() for k in (st.get("enabledPlugins") or {})):
         hits.append("~/.claude/settings.json")
     cj = _read_json(home / ".claude.json")
+    projects = cj.get("projects")
+    projects = projects if isinstance(projects, dict) else {}
     if has(cj.get("mcpServers")) or any(
-            has(pv.get("mcpServers")) for pv in (cj.get("projects") or {}).values() if isinstance(pv, dict)):
+            has(pv.get("mcpServers")) for pv in projects.values() if isinstance(pv, dict)):
         hits.append("~/.claude.json")
     if has(_read_json(home / ".gemini/config/mcp_config.json").get("mcpServers")):
         hits.append("~/.gemini/config/mcp_config.json")

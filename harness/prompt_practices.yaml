@@ -150,6 +150,9 @@ practices:
     title: Ponytail
     instruction: >-
       Ponytail (full): reuse repo helper > stdlib > installed deps > minimum complete code. Grep every caller, finish tests/fixtures, end with 1-2 lines on skips.
+    opt_out_patterns:
+      - '\b(?:no|skip|without|drop)\s+ponytail\b'
+      - '\b(?:don''?t|do\s+not)\s+use\s+ponytail\b'
     levels:           # session-scoped via `/ponytail lite|ultra|full`, `stop ponytail`, `normal mode` (off)
       lite: >-
         Ponytail (lite): reuse repo helpers and stdlib first; keep the diff small; note anything skipped.

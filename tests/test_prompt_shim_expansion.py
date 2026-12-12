@@ -773,3 +773,68 @@ def test_budget_invariants_single_and_pair_within_cap():
     assert b["over_cap_intents"] == [] and b["over_cap_pairs"] == []
     assert b["dropped_pairs"] == {} and b["per_intent_dropped"] == {}
     assert b["ellipsis"] == []
+
+
+# ── Review fixes: directive anchoring, hints without practices, ponytail opt-outs ──
+
+@pytest.mark.parametrize("prompt", [
+    "How do I leave normal mode in vim?",
+    "Why does normal mode matter in vim?",
+    "Can you stop ponytail?",
+    "I like the /ponytail lite flag, see the docs",
+    "The docs say to use normal mode for editing.",
+])
+def test_detect_ponytail_control_ignores_prose_mentions_and_questions(prompt):
+    assert prompt_shim.detect_ponytail_control(prompt) is None
+
+
+def test_ponytail_control_question_after_directive_keeps_level():
+    assert prompt_shim.detect_ponytail_control("/ponytail lite\nHow do I leave normal mode in vim?") == "lite"
+
+
+@pytest.mark.parametrize("prompt,expected", [
+    ("normal mode", "off"), ("stop ponytail.", "off"), ("Please stop ponytail", "off"),
+    ("ok.\nnormal mode please", "off"), ("/ponytail off", "off"),
+])
+def test_detect_ponytail_control_standalone_directives(prompt, expected):
+    assert prompt_shim.detect_ponytail_control(prompt) == expected
+
+
+def test_triage_intent_renders_hints_without_packed_practices():
+    res = prompt_shim.evaluate("triage the open github issues by priority", offline=True, mode_override="off",
+                               ponytail_level="off")
+    assert "triage_issues" in res["intents"] and res["active_practices"] == []
+    assert res["skill_hints"] and "Relevant skills:" in res["text"]
+    assert res["matched"] is True and res["text"] != ""
+    assert res["tokens"] <= prompt_shim.load_rules()["max_injected_tokens"]
+
+
+def test_hint_only_block_counts_toward_budget():
+    rules = copy.deepcopy(prompt_shim.load_rules())
+    prompt = "triage the open github issues by priority"
+    rules["practices"]["ponytail_default"]["enabled"] = False
+    ok = prompt_shim.evaluate(prompt, rules=rules, offline=True, mode_override="off")
+    assert ok["matched"]
+    rules["max_injected_tokens"] = ok["tokens"] - 1
+    over = prompt_shim.evaluate(prompt, rules=rules, offline=True, mode_override="off")
+    assert over["text"] == "" and over["matched"] is False
+
+
+@pytest.mark.parametrize("prompt", [
+    "no ponytail, just answer what does this regex do?",
+    "what does this regex do? skip ponytail",
+    "without ponytail, what port does it use?",
+    "don't use ponytail here: what port does it use?",
+])
+def test_ponytail_default_respects_per_prompt_opt_out(prompt):
+    rules = prompt_shim.load_rules()
+    res = prompt_shim.evaluate(prompt, rules=rules, offline=True, mode_override="off")
+    assert "ponytail_default" not in res["active_practices"]
+    assert "ponytail_default" in res["suppressed_practices"]
+
+
+def test_ponytail_opt_out_does_not_fire_on_plain_mentions():
+    rules = prompt_shim.load_rules()
+    res = prompt_shim.evaluate("what port does the ponytail service listen on", rules=rules, offline=True,
+                               mode_override="off")
+    assert "ponytail_default" in res["active_practices"]

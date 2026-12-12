@@ -237,3 +237,37 @@ def test_sync_mattpocock_step_is_offline_safe(sb, tmp_path):
     assert not (sb.home / ".claude/skills/wip").exists()
     down = sb.run("sync", WSL_T3_MATTPOCOCK_SYNC="1", WSL_T3_MATTPOCOCK_URL="file://" + str(tmp_path / "gone"))
     assert "using cache (1 skills)" in down.stdout and (sb.home / ".claude/skills/tdd/SKILL.md").is_file()
+
+
+def test_mattpocock_find_skips_symlinked_skill_entries(tmp_path):
+    from wsl_t3 import harness
+    outside = tmp_path / "outside"
+    _mp_skill(outside, "secret", "SECRET")
+    src = tmp_path / "checkout"
+    _mp_skill(src / "skills/eng", "good")
+    (src / "skills/eng/linked").mkdir()
+    (src / "skills/eng/linked/SKILL.md").symlink_to(outside / "secret/SKILL.md")  # file symlink escaping the checkout
+    (src / "skills/eng/dirlink").symlink_to(outside / "secret")  # directory symlink escaping the checkout
+    found = harness._mattpocock_find(src, include_in_progress=False)
+    assert sorted(found) == ["good"]
+
+
+def test_fetch_mattpocock_never_copies_content_through_symlinks(sb, tmp_path):
+    from wsl_t3 import harness
+    outside = tmp_path / "outside-secret.md"
+    outside.write_text("TOP-SECRET-HOST-FILE")
+    up = tmp_path / "up"
+    _mp_skill(up / "skills/eng", "tdd")
+    (up / "skills/eng/tdd/notes.md").symlink_to(outside)
+    (up / "skills/eng/tdd/SKILL.md").unlink()
+    (up / "skills/eng/tdd/SKILL.md").symlink_to(outside)  # SKILL.md itself points outside the checkout
+    _mp_skill(up / "skills/eng", "ok-skill")
+    sh("git", "init", "-q", "-b", "main", cwd=up, env=sb.env)
+    sh("git", "add", "-A", cwd=up, env=sb.env)
+    sh("git", "commit", "-qm", "up", cwd=up, env=sb.env)
+    cfg = {"paths": {"state_dir": sb.repo / "state"}}
+    names, err = harness.fetch_mattpocock(cfg, url=str(up))
+    assert err is None and names == ["ok-skill"]
+    cache = sb.repo / "state/mattpocock_skills"
+    leaked = [p for p in cache.rglob("*") if p.is_file() and "TOP-SECRET" in p.read_text(errors="ignore")]
+    assert leaked == []

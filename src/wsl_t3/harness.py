@@ -46,13 +46,27 @@ def mattpocock_skills(cfg):
 def _mattpocock_find(src, include_in_progress):
     """{skill name: dir} from a checkout laid out as skills/<category>/<name>/SKILL.md (or flat skills/<name>/SKILL.md)."""
     found, root = {}, Path(src) / "skills"
-    for cat in sorted(root.iterdir()) if root.is_dir() else []:
-        if not cat.is_dir() or cat.name.startswith(".") or (cat.name in MATTPOCOCK_SKIP and not include_in_progress):
+    if root.is_symlink() or not root.is_dir():
+        return found
+    for cat in sorted(root.iterdir()):
+        if cat.is_symlink() or not cat.is_dir() or cat.name.startswith(".") or (cat.name in MATTPOCOCK_SKIP and not include_in_progress):
             continue
-        for d in [cat] if (cat / "SKILL.md").is_file() else sorted(cat.iterdir()):
-            if d.is_dir() and (d / "SKILL.md").is_file() and re.fullmatch(r"[a-z0-9][a-z0-9._-]*", d.name):
+        for d in [cat] if _is_real_file(cat / "SKILL.md") else sorted(cat.iterdir()):
+            if d.is_symlink() or not d.is_dir() or not _is_real_file(d / "SKILL.md"):
+                continue
+            if re.fullmatch(r"[a-z0-9][a-z0-9._-]*", d.name):
                 found.setdefault(d.name, d)
     return found
+
+
+def _is_real_file(p):
+    """True only for a regular file that is not a symlink (symlinks may point outside the upstream checkout)."""
+    return not p.is_symlink() and p.is_file()
+
+
+def _skip_symlinks(directory, names):
+    """copytree ignore hook: drop every symlink so nothing outside the checkout is read or linked."""
+    return [n for n in names if n == ".git" or os.path.islink(os.path.join(directory, n))]
 
 
 def fetch_mattpocock(cfg, url=None, include_in_progress=False, timeout=60):
@@ -72,7 +86,7 @@ def fetch_mattpocock(cfg, url=None, include_in_progress=False, timeout=60):
             return None, "no skills found upstream"
         new = tmp / "new"
         for name, d in found.items():
-            shutil.copytree(d, new / name, ignore=shutil.ignore_patterns(".git"))
+            shutil.copytree(d, new / name, ignore=_skip_symlinks)
         (new / ".source.json").write_text(json.dumps({"url": url, "include_in_progress": include_in_progress, "skills": sorted(found)}, indent=2) + "\n")
         if cache.exists():
             os.replace(cache, tmp / "old")

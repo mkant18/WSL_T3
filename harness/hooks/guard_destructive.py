@@ -14,6 +14,7 @@ import sys
 SHELL_TOOLS = {"bash", "shell", "run_shell_command", "execute_bash", "exec_command", "local_shell", "terminal"}
 PUNCT = set(";&|()\n")
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{"}
 WRAPPERS = {"sudo", "doas", "env", "nohup", "time", "command", "exec", "builtin", "nice", "ionice", "timeout", "setsid"}
 WRAPPER_ARG_FLAGS = {"sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U"}, "doas": {"-u", "-C"}, "env": {"-u", "-C", "-S"},
                      "nice": {"-n"}, "ionice": {"-c", "-n", "-p"}, "timeout": {"-s", "-k"}}
@@ -49,17 +50,27 @@ def current_branch(cwd):
 
 
 def bad_target(t):
-    """True when an rm/chmod target is /, ~, $HOME, ., .., a parent chain, or a top-level system dir (also with a trailing /*)."""
+    """True when an rm/chmod target is /, the home dir (~, $HOME) or one of its parents, ., .., a parent chain, or a
+    top-level system dir (also with a trailing /*)."""
     s = t.strip()
     if not s:
         return False
     if s.endswith("/*"):
         s = s[:-2] or "/"
-    if s[0] not in "~$":
-        s = os.path.normpath("/" + s.lstrip("/")) if s.startswith("/") else os.path.normpath(s)
+    home = os.path.normpath(os.path.expanduser("~"))
+    for prefix in ("${HOME}", "$HOME", "~"):
+        if s == prefix or s.startswith(prefix + "/"):
+            s = home + s[len(prefix):]
+            break
+    if s.startswith("/"):
+        s = os.path.normpath("/" + s.lstrip("/"))
+    else:
+        s = os.path.normpath(s)
     s = s.rstrip("/") or "/"
-    if s in {"/", "~", "$HOME", "${HOME}", ".", ".."} or s in SYSTEM_DIRS:
+    if s in {".", ".."} or s in SYSTEM_DIRS:
         return True
+    if s.startswith("/") and (home == s or home.startswith(s.rstrip("/") + "/")):
+        return True  # the home dir itself, or any ancestor of it (/home, /)
     return s.startswith("..") and all(c == ".." for c in s.split("/"))
 
 
@@ -230,6 +241,9 @@ def _unwrap(toks):
     assigns, i = {}, 0
     while i < len(toks):
         t = toks[i]
+        if t in KEYWORDS:  # `if`/`then`/`do`/`!`/`{` ... lead a command without changing what runs
+            i += 1
+            continue
         if ASSIGN.match(t):
             k, _, v = t.partition("=")
             assigns[k] = v
@@ -292,6 +306,16 @@ def _tokens(cmd):
         return [t for part in re.split(r"([;&|()\n]+)", cmd) for t in (part.split() if not set(part) <= PUNCT else [part])]
 
 
+def _cd_target(seg, cwd):
+    """New cwd when a segment is `cd <dir>` (best effort: later segments are checked from there), else None."""
+    toks, _ = _unwrap(seg)
+    if not toks or toks[0] != "cd":
+        return None
+    dirs = [a for a in toks[1:] if not a.startswith("-")]
+    target = os.path.expanduser(dirs[0] if dirs else "~")
+    return os.path.normpath(os.path.join(cwd or ".", target))
+
+
 def check_command(cmd, cwd, depth=0):
     seg = []
     for t in _tokens(cmd) + [";"]:
@@ -300,6 +324,7 @@ def check_command(cmd, cwd, depth=0):
                 r = check_segment(seg, cwd, depth)
                 if r:
                     return r
+                cwd = _cd_target(seg, cwd) or cwd
             seg = []
         else:
             seg.append(t)

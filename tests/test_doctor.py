@@ -193,3 +193,17 @@ def test_stack_check_exception_does_not_crash_doctor(home, tmp_path, monkeypatch
     monkeypatch.setattr(doctor, "_ponytail_check", boom)
     rows = _checks(tmp_path, monkeypatch)
     assert rows["skill ponytail"][0] == "warn" and "kaboom" in rows["skill ponytail"][1]
+
+
+@pytest.mark.parametrize("cj", [
+    {"projects": ["/p"]},
+    {"projects": "oops"},
+    {"projects": {"/p": ["mcpServers"]}},
+    {"projects": {"/p": {"mcpServers": ["context7"]}}},
+    {"mcpServers": ["context7"]},
+    {"mcpServers": "context7"},
+])
+def test_context7_malformed_claude_json_is_not_configured(home, cj):
+    _write(home / ".claude.json", cj)
+    ok, detail = doctor._context7_check()
+    assert ok is False and "not configured" in detail
