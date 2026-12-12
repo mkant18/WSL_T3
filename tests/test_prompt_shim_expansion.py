@@ -151,8 +151,16 @@ def test_fixture_is_anonymised():
 
 def test_negated_rows_do_not_fire_existing_intents():
     rules = prompt_shim.load_rules()
-    bad = [r["id"] for r in _rows() if r["label"] == "negated"
-           and prompt_shim.evaluate(r["text"], rules=rules, offline=True, mode_override="off")["intents"]]
+    # A negated row must not fire its OWN intent. Legacy rows whose intent is not in the rules must fire nothing.
+    # Other intents may legitimately fire ("don't fix the bug yet, just explain why" is an explain request).
+    bad = []
+    for r in _rows():
+        if r["label"] != "negated":
+            continue
+        fired = prompt_shim.evaluate(r["text"], rules=rules, offline=True, mode_override="off")["intents"]
+        own = r["intent"].split(":")[0]
+        if (own in rules["intents"] and own in fired) or (own not in rules["intents"] and fired):
+            bad.append(r["id"])
     assert not bad, bad
 
 
@@ -237,7 +245,10 @@ def test_match_deterministic_cwd_is_optional_and_backward_compatible():
     assert prompt_shim.match_deterministic(text, rules) == prompt_shim.match_deterministic(text, rules, cwd="/x")
 
 
-GATED_INTENTS = {"create_plan", "create_prompt", "build_feature", "fix_bug", "optimize", "ship_claim"}
+NEW_INTENTS = {"ui_change", "refactor_arch", "triage_issues", "session_handoff", "explain_or_learn",
+               "author_agent_docs", "ops_wizard", "use_library_api"}
+GATED_INTENTS = {"create_plan", "create_prompt", "build_feature", "fix_bug", "optimize", "ship_claim",
+                 "review_and_fix", "ship_git"} | NEW_INTENTS
 
 
 def _match(text, rules=None):
@@ -281,14 +292,19 @@ def test_ship_claim_matches_and_excludes_negated():
     assert "ship_claim" not in _match("don't ship this", rules)
 
 
-def test_shadow_intents_ship_disabled():
+def test_review_and_fix_and_ship_git_promoted_to_active():
     rules = prompt_shim.load_rules()
-    assert rules["intents"]["review_and_fix"]["enabled"] is False
-    assert rules["intents"]["ship_git"]["enabled"] is False
-    assert [p for p in rules["intents"]["review_and_fix"]["practices"]] == ["repro_first", "prove_it_works"]
-    assert rules["intents"]["ship_git"]["practices"] == ["prove_it_works"]
-    assert "review_and_fix" not in _match("review this and fix the issues", rules)
-    assert "ship_git" not in _match("commit and push this", rules)
+    assert rules["intents"]["review_and_fix"]["enabled"] is True
+    assert rules["intents"]["ship_git"]["enabled"] is True
+    assert rules["intents"]["review_and_fix"]["practices"] == ["fresh_context_review", "prove_it_works"]
+    assert rules["intents"]["ship_git"]["practices"] == ["pr_evidence", "prove_it_works"]
+    assert "review_and_fix" in _match("review this and fix the issues", rules)
+    assert "review_and_fix" in _match("Review src/app.py, fix issues", rules)
+    assert "ship_git" in _match("commit and push this", rules)
+    # meta-questions and negated forms stay quiet
+    for text in ("what is a merge conflict", "don't push yet", "how do I write good commit messages",
+                 "stop, don't commit anything", "explain what git rebase does"):
+        assert "ship_git" not in _match(text, rules), text
 
 
 def test_corpus_gate_per_intent_precision_recall_and_no_negated_fire():
@@ -303,7 +319,7 @@ def test_corpus_gate_per_intent_precision_recall_and_no_negated_fire():
             c = report["intents"].get(iid)
             assert c is not None and c["n_pos"] > 0, (scope, iid)
             assert c["precision"] is not None and c["precision"] >= 0.90, (scope, iid, c)
-            assert c["recall"] >= 0.60, (scope, iid, c)
+            assert c["recall"] >= (0.85 if scope == "overall" else 0.60), (scope, iid, c)
 
 
 # ── Phase 4: session dedup, cwd-aware practice, latency & fail-open ──
@@ -647,3 +663,113 @@ def test_no_ellipsis_in_any_rendered_output_across_levels_and_intents():
             res = prompt_shim.evaluate(text, rules=rules, offline=True, mode_override="off", ponytail_level=lvl,
                                        cwd="/home/user/dev/wsl_t3")
             assert "..." not in res["text"], (lvl, iid)
+
+
+# ── Phase 2 + 3B: new practices, new intents, skill_hints, spot-checks ──
+
+NEW_PRACTICES = ["repro_first", "tests_not_gamed", "grill_first", "docs_before_api",
+                 "fresh_context_review", "pr_evidence", "ui_real_browser"]
+
+# Matt Pocock skills that must be reachable through some intent's skill_hints.
+HINTED_SKILLS = {
+    "diagnosing-bugs", "tdd", "grill-me", "grill-with-docs", "implement", "implement-spec", "prototype",
+    "to-spec", "to-tickets", "wayfinder", "to-questionnaire", "grilling", "code-review", "pr",
+    "improve-codebase-architecture", "codebase-design", "domain-modeling", "triage", "research",
+    "handoff", "retro", "teach", "wait-what", "ask-matt", "writing-for-agents", "wizard",
+    "setup-matt-pocock-skills", "git-guardrails-claude-code", "setup-pre-commit",
+}
+
+
+def test_new_practices_exist_and_within_budget():
+    rules = prompt_shim.load_rules()
+    for pid in NEW_PRACTICES:
+        p = rules["practices"][pid]
+        assert 0 < tokens.count(p["instruction"]) <= PRACTICE_MAX, pid
+        assert p["title"] and p["priority"] > 0, pid
+
+
+def test_skill_hints_cover_all_matt_pocock_skills():
+    rules = prompt_shim.load_rules()
+    hinted = {s for v in rules["intents"].values() for s in v.get("skill_hints", [])}
+    assert HINTED_SKILLS <= hinted, sorted(HINTED_SKILLS - hinted)
+
+
+def test_intent_skill_hint_wiring():
+    rules = prompt_shim.load_rules()
+    want = {
+        "fix_bug": ["diagnosing-bugs", "tdd"],
+        "build_feature": ["grill-me", "grill-with-docs", "tdd", "implement", "implement-spec", "prototype"],
+        "create_plan": ["grill-me", "to-spec", "to-tickets", "wayfinder", "to-questionnaire", "grilling"],
+        "review_and_fix": ["code-review"],
+        "ship_git": ["pr"],
+        "ui_change": ["prototype"],
+        "refactor_arch": ["improve-codebase-architecture", "codebase-design", "domain-modeling"],
+        "triage_issues": ["triage", "research"],
+        "session_handoff": ["handoff", "retro"],
+        "explain_or_learn": ["teach", "wait-what", "ask-matt"],
+        "author_agent_docs": ["writing-for-agents"],
+        "ops_wizard": ["wizard", "setup-matt-pocock-skills", "git-guardrails-claude-code", "setup-pre-commit"],
+    }
+    for iid, hints in want.items():
+        assert rules["intents"][iid]["skill_hints"] == hints, iid
+    assert rules["intents"]["ui_change"]["practices"] == ["ui_real_browser"]
+    assert "delusional_amplifier" in rules["intents"]["build_feature"]["practices"]
+
+
+@pytest.mark.parametrize("text,intent", [
+    ("add dark mode to the settings page", "build_feature"),
+    ("let users export CSV", "build_feature"),
+    ("support webhook retries", "build_feature"),
+    ("create a dashboard", "build_feature"),
+    ("check that the shim is working", "ship_claim"),
+    ("make sure the export works", "ship_claim"),
+    ("confirm the deploy works", "ship_claim"),
+    ("is it actually working?", "ship_claim"),
+    ("it should be working as expected", "ship_claim"),
+    ("make the navbar responsive on mobile", "ui_change"),
+    ("refactor the auth module to decouple it from the session store", "refactor_arch"),
+    ("triage the open issues", "triage_issues"),
+    ("hand this off to a new session", "session_handoff"),
+    ("teach me how closures work", "explain_or_learn"),
+    ("write an AGENTS.md for this repo", "author_agent_docs"),
+    ("set up pre-commit hooks", "ops_wizard"),
+])
+def test_new_and_widened_intents_match(text, intent):
+    assert intent in _match(text), text
+
+
+@pytest.mark.parametrize("text,intents", [
+    ("just explain what this function does", {"build_feature", "ship_git"}),
+    ("explain how the router works", {"build_feature", "ship_git", "fix_bug"}),
+    ("don't add dark mode", {"build_feature", "ui_change"}),
+    ("no need to commit yet", {"ship_git"}),
+])
+def test_negative_prompts_do_not_fire_intents(text, intents):
+    assert not (intents & set(_match(text))), text
+
+
+def test_build_feature_attaches_delusional_amplifier_and_ponytail():
+    rules = prompt_shim.load_rules()
+    res = prompt_shim.evaluate("add dark mode to the settings page", rules=rules, offline=True, mode_override="off")
+    assert "build_feature" in res["intents"]
+    assert {"ponytail_default", "delusional_amplifier"} <= set(res["active_practices"])
+    assert "Relevant skills:" in res["text"]
+
+
+def test_ship_claim_spot_check_offline():
+    rules = prompt_shim.load_rules()
+    res = prompt_shim.evaluate(
+        "Please now check that the shim is working and the improvements are actually working as expected",
+        rules=rules, offline=True, mode_override="off")
+    assert "ship_claim" in res["intents"]
+    assert "prove_it_works" in res["active_practices"]
+
+
+def test_budget_invariants_single_and_pair_within_cap():
+    rules = prompt_shim.load_rules()
+    b = shim_review.budget(rules)
+    assert b["over_40_practices"] == []
+    assert b["worst_single_tokens"] <= b["cap"] and b["worst_pair_tokens"] <= b["cap"]
+    assert b["over_cap_intents"] == [] and b["over_cap_pairs"] == []
+    assert b["dropped_pairs"] == {} and b["per_intent_dropped"] == {}
+    assert b["ellipsis"] == []

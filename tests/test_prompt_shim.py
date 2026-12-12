@@ -58,7 +58,7 @@ def test_layer1_deterministic_intents_and_token_budget():
     r_plan = prompt_shim.evaluate("/plan migrate our auth layer to OAuth2", rules=rules, offline=True)
     assert r_plan["matched"]
     assert "create_plan" in r_plan["intents"]
-    assert set(r_plan["active_practices"]) == {"delusional_amplifier", "plan_invariants_and_gate", "ponytail_default"}
+    assert set(r_plan["active_practices"]) == {"delusional_amplifier", "plan_invariants_and_gate", "grill_first", "ponytail_default"}
     assert r_plan["tokens"] <= rules["max_injected_tokens"]
 
     r_skill = prompt_shim.evaluate("Which skill should I use for auditing Postgres?", rules=rules, offline=True)
@@ -67,8 +67,11 @@ def test_layer1_deterministic_intents_and_token_budget():
     assert r_skill["active_practices"] == ["skill_router_discipline", "ponytail_default"]
 
     # Exclude pattern prevents false positive on "prompt shim": no intent, only the always_on practice fires
-    r_excl = prompt_shim.evaluate("Refactor the prompt shim regex compiler", rules=rules, offline=True)
+    r_excl = prompt_shim.evaluate("Rename the prompt shim regex compiler", rules=rules, offline=True)
     assert r_excl["intents"] == [] and r_excl["active_practices"] == ["ponytail_default"]
+    # A genuine refactor of the shim is a refactor, never a create_prompt
+    r_ref = prompt_shim.evaluate("Refactor the prompt shim regex compiler", rules=rules, offline=True)
+    assert r_ref["intents"] == ["refactor_arch"]
 
     # Non-matching prompt: no intents, ponytail_default still fires (always_on) within budget
     r_ord = prompt_shim.evaluate("What port does the dev server listen on?", rules=rules, offline=True)
@@ -189,7 +192,7 @@ def test_layer2_jev_fail_open_on_error(monkeypatch, tmp_path):
     rules = prompt_shim.load_rules()
 
     # Jev fails -> degraded=True, never raises, returns empty gracefully
-    res = prompt_shim.evaluate("Help me word instructions for an agent", rules=rules)
+    res = prompt_shim.evaluate("Help me phrase directions for a bot", rules=rules)
     assert res["intents"] == [] and res["active_practices"] == ["ponytail_default"]  # fail-open: always_on only
     assert res["jev"]["degraded"] is True
 
