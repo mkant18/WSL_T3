@@ -122,6 +122,18 @@ def test_label_signal_enriches_and_redacts(cfg):
     assert len(stored) == 1 and stored[0]["window_hash"] == "h1"
 
 
+def test_label_signal_redacts_notes_and_trigger(cfg):
+    # --notes / --trigger are free text typed at the CLI; they must not persist a secret either.
+    label = telemetry_opt.label_signal(
+        cfg, "h2", "WIN", true_trigger="sk-ant-abcdefghijklmnopqrstuvwxyz",
+        notes="api_key=sk-ant-abcdefghijklmnopqrstuvwxyz",
+    )
+    assert "sk-ant-abcdefghijklmnopqrstuvwxyz" not in label["notes"]
+    assert "sk-ant-abcdefghijklmnopqrstuvwxyz" not in label["true_trigger"]
+    stored = Store(cfg).telemetry_labels()
+    assert stored and "sk-ant-abcdefghijklmnopqrstuvwxyz" not in (stored[0]["notes"] + stored[0]["true_trigger"])
+
+
 def test_label_signal_deterministic_split(cfg):
     a = telemetry_opt.label_signal(cfg, "same-hash", "WIN")
     b = telemetry_opt.label_signal(cfg, "same-hash", "WIN")

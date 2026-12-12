@@ -292,9 +292,9 @@ def label_signal(cfg: dict, window_hash: str, true_polarity: str, true_trigger: 
         "window_text": window_text,
         "predicted_polarity": predicted,
         "true_polarity": tp,
-        "true_trigger": str(true_trigger or ""),
+        "true_trigger": telemetry.redact_secrets(str(true_trigger or "")),
         "split": split or _split_for(window_hash),
-        "notes": str(notes or ""),
+        "notes": telemetry.redact_secrets(str(notes or "")),
     }
     st.put_telemetry_label(label)
     return label

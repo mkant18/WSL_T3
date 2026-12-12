@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 import yaml
@@ -171,6 +172,22 @@ def write_yaml_atomic(path, data):
     try:
         with os.fdopen(fd, "w") as f:
             f.write(yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
+        os.chmod(tmp, stat.S_IMODE(real.stat().st_mode) if real.exists() else 0o644)
+        os.replace(tmp, real)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def write_text_atomic(path, text):
+    """Write plain text (e.g. TOML) through symlinks via temp file + rename, keeping the target's mode."""
+    real = Path(os.path.realpath(path))
+    real.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=real.parent, prefix=real.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
         os.chmod(tmp, stat.S_IMODE(real.stat().st_mode) if real.exists() else 0o644)
         os.replace(tmp, real)
     except BaseException:
@@ -438,6 +455,224 @@ def _load_managed(cfg, name="managed_hooks.json"):
         return {}
 
 
+# ---- Harness-managed MCP servers (issue #43) ----
+
+MCP_HOSTS = ("claude", "codex", "antigravity", "pi", "hermes")
+_MCP_MANAGED_LIST_KEY = "servers"
+
+
+def load_mcp_servers(cfg) -> dict:
+    """Load enabled MCP server declarations from harness/mcp_servers.yaml.
+    Expands {root} and wraps `doppler: {project, config}` into `doppler run -p <p> -c <c> -- <cmd> <args>`.
+    Never reads or writes secret values."""
+    p = cfg["paths"].get("mcp_servers") or (cfg["root"] / "harness" / "mcp_servers.yaml")
+    if not Path(p).is_file():
+        return {}
+    try:
+        raw = yaml.safe_load(Path(p).read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return {}
+    servers = raw.get("servers") if isinstance(raw, dict) else None
+    if not isinstance(servers, dict):
+        return {}
+    root = cfg["root"]
+    out = {}
+    for sid, spec in servers.items():
+        if not isinstance(spec, dict) or not spec.get("enabled", True):
+            continue
+        cmd = str(spec.get("command") or "").strip()
+        if not cmd:
+            continue
+        if not isinstance(spec.get("args") or [], list) or not isinstance(spec.get("hosts") or [], list):
+            _warn(f"mcp_servers.yaml: server {sid!r} needs list-valued args and hosts; skipped")
+            continue
+        doppler = spec.get("doppler") if isinstance(spec.get("doppler"), dict) else None
+        if spec.get("doppler") is not None and not (doppler and doppler.get("project") and doppler.get("config")):
+            # An incomplete doppler block would run the command unwrapped, without its secret: skip the server.
+            _warn(f"mcp_servers.yaml: server {sid!r} has a doppler block without project and config; skipped")
+            continue
+        args = [str(a) for a in (spec.get("args") or [])]
+        env = {str(k): str(v) for k, v in (spec.get("env") or {}).items()} if isinstance(spec.get("env"), dict) else {}
+        cmd = _replace_root(cmd, root)
+        args = _replace_root(args, root)
+        env = _replace_root(env, root)
+        if doppler:
+            args = ["run", "-p", str(doppler["project"]), "-c", str(doppler["config"]), "--", cmd, *args]
+            cmd = "doppler"
+        hosts = [str(h) for h in (spec.get("hosts") or MCP_HOSTS) if str(h) in MCP_HOSTS]
+        out[str(sid)] = {
+            "id": str(sid),
+            "description": str(spec.get("description") or ""),
+            "command": cmd,
+            "args": args,
+            "env": env,
+            "hosts": hosts,
+            "t3_builtin": bool(spec.get("t3_builtin", False)),
+        }
+    return out
+
+
+def _mcp_entry_for_host(spec: dict, host: str) -> dict:
+    entry = {"command": spec["command"], "args": list(spec["args"])}
+    if host == "claude":
+        entry["type"] = "stdio"
+        entry["env"] = dict(spec.get("env") or {})
+    elif host == "antigravity":
+        entry["env"] = dict(spec.get("env") or {})
+    elif host in ("pi", "hermes"):
+        if spec.get("env"):
+            entry["env"] = dict(spec["env"])
+    return entry
+
+
+def merge_json_mcp(existing_cfg, servers: dict, host: str, managed=None, warn=None):
+    """Idempotently merge managed MCP servers into a JSON host config (Claude ~/.claude.json,
+    Antigravity ~/.gemini/config/mcp_config.json, Pi ~/.pi/agent/mcp.json).
+    Pre-existing user entries not in `managed` are never overwritten; removed managed entries are cleaned up."""
+    warn = warn or _warn
+    if existing_cfg and not isinstance(existing_cfg, dict):
+        raise ValueError(f"{host} MCP config root is not a JSON object")
+    cfg = copy.deepcopy(existing_cfg) if existing_cfg else {}
+    section = cfg.setdefault("mcpServers", {})
+    if not isinstance(section, dict):
+        raise ValueError(f"{host} MCP config 'mcpServers' is not a JSON object")
+    prev = set((managed or {}).get(_MCP_MANAGED_LIST_KEY, []))
+    desired = {sid: spec for sid, spec in servers.items() if host in spec.get("hosts", [])}
+    for stale in sorted(prev - set(desired)):
+        section.pop(stale, None)
+    new_managed = set()
+    for sid, spec in desired.items():
+        if sid in section and sid not in prev:
+            # User-owned entry already present: preserve it without taking ownership.
+            continue
+        section[sid] = _mcp_entry_for_host(spec, host)
+        new_managed.add(sid)
+    if managed is not None:
+        managed.clear()
+        if new_managed:
+            managed[_MCP_MANAGED_LIST_KEY] = sorted(new_managed)
+    return cfg
+
+
+def merge_yaml_mcp(existing_cfg, servers: dict, host: str = "hermes", managed=None, warn=None):
+    """Idempotently merge managed MCP servers into Hermes ~/.hermes/config.yaml (`mcp_servers:`)."""
+    warn = warn or _warn
+    if existing_cfg and not isinstance(existing_cfg, dict):
+        raise ValueError("hermes config root is not a YAML mapping")
+    cfg = copy.deepcopy(existing_cfg) if existing_cfg else {}
+    section = cfg.setdefault("mcp_servers", {})
+    if not isinstance(section, dict):
+        raise ValueError("hermes config 'mcp_servers' is not a YAML mapping")
+    prev = set((managed or {}).get(_MCP_MANAGED_LIST_KEY, []))
+    desired = {sid: spec for sid, spec in servers.items() if host in spec.get("hosts", [])}
+    for stale in sorted(prev - set(desired)):
+        section.pop(stale, None)
+    new_managed = set()
+    for sid, spec in desired.items():
+        if sid in section and sid not in prev:
+            continue
+        section[sid] = _mcp_entry_for_host(spec, host)
+        new_managed.add(sid)
+    if managed is not None:
+        managed.clear()
+        if new_managed:
+            managed[_MCP_MANAGED_LIST_KEY] = sorted(new_managed)
+    return cfg
+
+
+def _toml_key(k: str) -> str:
+    return k if re.fullmatch(r"[A-Za-z0-9_-]+", k) else json.dumps(k)
+
+
+def _render_toml_mcp_block(sid: str, spec: dict) -> str:
+    tk = _toml_key(sid)
+    lines = [
+        f"# BEGIN wsl-t3 managed mcp_servers.{sid}",
+        f"[mcp_servers.{tk}]",
+        f"command = {json.dumps(spec['command'])}",
+        f"args = [{', '.join(json.dumps(a) for a in spec['args'])}]",
+    ]
+    env = spec.get("env") or {}
+    if env:
+        lines.append(f"[mcp_servers.{tk}.env]")
+        for ek, ev in sorted(env.items()):
+            lines.append(f"{_toml_key(ek)} = {json.dumps(str(ev))}")
+    lines.append(f"# END wsl-t3 managed mcp_servers.{sid}")
+    return "\n".join(lines) + "\n"
+
+
+def _strip_toml_managed_block(text: str, sid: str) -> str:
+    pat = re.compile(
+        rf"\n?# BEGIN wsl-t3 managed mcp_servers\.{re.escape(sid)}\n.*?# END wsl-t3 managed mcp_servers\.{re.escape(sid)}\n?",
+        re.S,
+    )
+    out = pat.sub("\n", text)
+    # Fallback when the END marker was hand-deleted: drop the BEGIN marker and the table(s) it opened, i.e. the
+    # server's own [mcp_servers.<id>] / [mcp_servers.<id>.env] headers and their key = value lines. Scanning stops
+    # at the first comment, blank line, or any other table header, so user content after the block survives.
+    begin = f"# BEGIN wsl-t3 managed mcp_servers.{sid}"
+    own_hdr = re.compile(rf"\[mcp_servers\.{re.escape(_toml_key(sid))}(?:\.env)?\]")
+    lines = out.split("\n")
+    kept: list[str] = []
+    i = 0
+    while i < len(lines):
+        if lines[i].strip() == begin and i + 1 < len(lines) and own_hdr.fullmatch(lines[i + 1].strip()):
+            j = i + 1
+            while j < len(lines):
+                s = lines[j].strip()
+                if own_hdr.fullmatch(s) or (s and not s.startswith(("[", "#")) and "=" in s):
+                    j += 1
+                    continue
+                break
+            i = j
+            continue
+        kept.append(lines[i])
+        i += 1
+    return "\n".join(kept)
+
+
+def merge_toml_mcp(existing_text: str, servers: dict, host: str = "codex", managed=None, warn=None) -> str:
+    """Zero-dep surgical TOML merger for Codex ~/.codex/config.toml `[mcp_servers.<id>]`.
+    Preserves all user tables and comments, never clobbers pre-existing user servers, and validates round-trip with tomllib."""
+    warn = warn or _warn
+    parsed = tomllib.loads(existing_text) if existing_text.strip() else {}
+    existing_mcp = parsed.get("mcp_servers") if isinstance(parsed.get("mcp_servers"), dict) else {}
+    prev = set((managed or {}).get(_MCP_MANAGED_LIST_KEY, []))
+    desired = {sid: spec for sid, spec in servers.items() if host in spec.get("hosts", [])}
+    out = existing_text
+    for sid in sorted(prev | set(desired)):
+        if sid in prev:
+            out = _strip_toml_managed_block(out, sid)
+    new_managed = set()
+    blocks = []
+    for sid, spec in sorted(desired.items()):
+        if sid in existing_mcp and sid not in prev:
+            continue  # user-owned entry already present in config.toml
+        blocks.append(_render_toml_mcp_block(sid, spec))
+        new_managed.add(sid)
+    out = out.rstrip("\n")
+    if blocks:
+        out = (out + "\n\n" if out else "") + "\n".join(b.rstrip("\n") for b in blocks) + "\n"
+    elif out:
+        out = out + "\n"
+    # Hard invariant: never return unparseable TOML.
+    tomllib.loads(out)
+    if managed is not None:
+        managed.clear()
+        if new_managed:
+            managed[_MCP_MANAGED_LIST_KEY] = sorted(new_managed)
+    return out
+
+
+_MCP_MERGE_SPECS = {
+    "claude_mcp_merge": ("claude", "managed_mcp_claude.json", "json"),
+    "codex_mcp_merge": ("codex", "managed_mcp_codex.json", "toml"),
+    "antigravity_mcp_merge": ("antigravity", "managed_mcp_antigravity.json", "json"),
+    "pi_mcp_merge": ("pi", "managed_mcp_pi.json", "json"),
+    "hermes_mcp_merge": ("hermes", "managed_mcp_hermes.json", "yaml"),
+}
+
+
 def _want(cfg):
     """Desired state as (kind, dst, target). Host dirs are only linked into when their parent agent dir exists."""
     p, root = cfg["paths"], cfg["root"]
@@ -472,6 +707,19 @@ def _want(cfg):
     hermes_dst = p.get("hermes_config")
     if hermes_dst and (hermes_snips or _load_managed(cfg, "managed_hermes_hooks.json")) and hermes_dst.parent.is_dir():
         ops.append(("hermes_hook_merge", hermes_dst, hermes_snips))
+    mcp_svrs = load_mcp_servers(cfg)
+    mcp_targets = [
+        ("claude_mcp_merge", p.get("claude_json"), p["claude_dir"].is_dir(), "managed_mcp_claude.json"),
+        ("codex_mcp_merge", p.get("codex_config"), bool(p.get("codex_config") and p["codex_config"].parent.is_dir()), "managed_mcp_codex.json"),
+        ("antigravity_mcp_merge", p.get("antigravity_mcp"), bool(p.get("antigravity_mcp") and p["antigravity_mcp"].parent.is_dir()), "managed_mcp_antigravity.json"),
+        ("pi_mcp_merge", p.get("pi_mcp"), bool(p.get("pi_mcp") and p["pi_mcp"].parent.is_dir()), "managed_mcp_pi.json"),
+        ("hermes_mcp_merge", p.get("hermes_config"), bool(p.get("hermes_config") and p["hermes_config"].parent.is_dir()), "managed_mcp_hermes.json"),
+    ]
+    for kind, dst, host_present, mname in mcp_targets:
+        host = _MCP_MERGE_SPECS[kind][0]
+        want_for_host = {k: v for k, v in mcp_svrs.items() if host in v.get("hosts", [])}
+        if dst and host_present and (want_for_host or _load_managed(cfg, mname)):
+            ops.append((kind, dst, mcp_svrs))
     ops.append(("shim", p["shim"], SHIM.format(root=root)))
     ops.append(("hooks", root / ".githooks", ".githooks"))
     return ops
@@ -547,6 +795,23 @@ def _ok(cfg, kind, dst, tgt):
             after = copy.deepcopy(managed)
             return merge_hermes_hooks(existing, tgt, cfg["root"], managed=after, warn=lambda m: None) == existing and after == managed
         except (OSError, ValueError, yaml.YAMLError):
+            return False
+    if kind in _MCP_MERGE_SPECS:
+        host, mname, fmt = _MCP_MERGE_SPECS[kind]
+        if not dst.is_file():
+            return False
+        try:
+            managed = _load_managed(cfg, mname)
+            after = copy.deepcopy(managed)
+            if fmt == "json":
+                existing = json.loads(dst.read_text())
+                return merge_json_mcp(existing, tgt, host, managed=after, warn=lambda m: None) == existing and after == managed
+            if fmt == "yaml":
+                existing = yaml.safe_load(dst.read_text()) or {}
+                return merge_yaml_mcp(existing, tgt, host, managed=after, warn=lambda m: None) == existing and after == managed
+            existing_txt = dst.read_text(encoding="utf-8")
+            return merge_toml_mcp(existing_txt, tgt, host, managed=after, warn=lambda m: None) == existing_txt and after == managed
+        except (OSError, ValueError, yaml.YAMLError, tomllib.TOMLDecodeError):
             return False
     return git(cfg["root"], "config", "--get", "core.hooksPath", check=False) == tgt
 
@@ -634,6 +899,35 @@ def install(cfg, dry_run=False):
                 if real.exists():
                     backup(real, copy_only=True)
                 write_yaml_atomic(dst, merged)
+                write_json_atomic(_manifest_path(cfg, manifest_name), managed)
+        elif kind in _MCP_MERGE_SPECS:
+            host, manifest_name, fmt = _MCP_MERGE_SPECS[kind]
+            real, managed = Path(os.path.realpath(dst)), _load_managed(cfg, manifest_name)
+            names = sorted(k for k, v in tgt.items() if host in v.get("hosts", []))
+            try:
+                if fmt == "json":
+                    existing = json.loads(real.read_text()) if real.exists() else {}
+                    merged = merge_json_mcp(existing, tgt, host, managed=managed, warn=lambda m: msgs.append("warning: " + m))
+                elif fmt == "yaml":
+                    loaded = yaml.safe_load(real.read_text()) if real.exists() else {}
+                    existing = loaded if loaded is not None else {}
+                    merged = merge_yaml_mcp(existing, tgt, host, managed=managed, warn=lambda m: msgs.append("warning: " + m))
+                else:
+                    existing_txt = real.read_text(encoding="utf-8") if real.exists() else ""
+                    merged = merge_toml_mcp(existing_txt, tgt, host, managed=managed, warn=lambda m: msgs.append("warning: " + m))
+            except (OSError, ValueError, yaml.YAMLError, tomllib.TOMLDecodeError) as e:
+                msgs.append(f"warning: {dst} unusable ({e}); {host} MCP merge skipped, file left untouched")
+                continue
+            msgs.append(f"{would}merge mcp {names} into {dst}")
+            if not dry_run:
+                if real.exists():
+                    backup(real, copy_only=True)
+                if fmt == "json":
+                    write_json_atomic(dst, merged)
+                elif fmt == "yaml":
+                    write_yaml_atomic(dst, merged)
+                else:
+                    write_text_atomic(dst, merged)
                 write_json_atomic(_manifest_path(cfg, manifest_name), managed)
         elif kind == "shim":
             if dst.exists() or dst.is_symlink():

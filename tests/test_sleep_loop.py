@@ -23,6 +23,15 @@ def test_sleep_prepare_stays_within_4k_tokens_and_zero_llm_cost(tmp_path, monkey
     assert "[wsl-t3:opt:v1]" in res["user"]
 
 
+def test_cli_sleep_returns_zero_and_does_not_fall_through(tmp_path, monkeypatch, capsys):
+    # Regression: the sleep dispatch branch must return, not fall through into the ingest tail (KeyError 'reel').
+    from wsl_t3 import cli
+    _make_cfg(tmp_path, monkeypatch)
+    rc = cli.main(["sleep", "--prepare", "--no-issues", "--dry-run", "--json"])
+    assert rc == 0
+    assert json.loads(capsys.readouterr().out)["llm_tokens"] == 0
+
+
 def test_degraded_issue_filing_dedupes_and_surfaces_in_session_notice(tmp_path, monkeypatch):
     cfg = _make_cfg(tmp_path, monkeypatch)
     st = Store(cfg)

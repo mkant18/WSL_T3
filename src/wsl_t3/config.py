@@ -111,9 +111,13 @@ def load():
     p = cfg["paths"]
     for k, default in (
         ("codex_hooks", "~/.codex/hooks.json"),
+        ("codex_config", "~/.codex/config.toml"),
         ("antigravity_hooks", "~/.gemini/config/hooks.json"),
+        ("antigravity_mcp", "~/.gemini/config/mcp_config.json"),
         ("pi_extensions_dir", "~/.pi/agent/extensions"),
+        ("pi_mcp", "~/.pi/agent/mcp.json"),
         ("hermes_config", "~/.hermes/config.yaml"),
+        ("mcp_servers", "harness/mcp_servers.yaml"),
         ("prompt_practices", "harness/prompt_practices.yaml"),
         ("telemetry_rules", "harness/telemetry_rules.yaml"),
     ):
