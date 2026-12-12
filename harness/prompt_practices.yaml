@@ -68,10 +68,19 @@ intents:
       The user is asking to write, design, draft, refine, or improve an LLM or
       agent prompt, system prompt, or reusable prompt template.
     match_patterns:
-      - '\b(create|write|draft|design|craft|build|generate|make|improve|refine|rewrite)\s+(a|an|me\s+a|the|this)?\s*(new\s+|better\s+|system\s+|agent\s+|reusable\s+)?prompt\b'
+      - '\b(?:give\s+me|need|get|write|create|draft|design|craft|build|make|generate|improve|refine|rewrite)\s+(?:(?:me|a|an|the|this|that|another|one|some)\s+)?(?:[\w<>''-]+\s+){0,2}prompts?\b'
+      - '\bturn\b.{0,60}?\binto\s+(?:(?:a|an|another|the|this)\s+)?(?:[\w<>''-]+\s+){0,2}prompts?\b'
+      - '\bprompt\s+for\s+(?:a|an|another|the|this)\b'
+      - '\b(handoff|copy[- ]paste)\s+prompts?\b'
       - '\bprompt\s+(template|engineering|design|for\s+an?\s+agent)\b'
     exclude_patterns:
       - '\bprompt\s+(shim|hook|injection|command\s+prompt|shell\s+prompt)\b'
+      - '\b(shell|command|terminal|bash)\s+prompts?\b'
+      - '\brevert(s|ed|ing)?\b'
+      - '\bprint\s+(to|out)\b'
+      - '\b(run|execute|paste|open|follow|use)\s+(the|this|that|above|those|it)\b[^.!?\n]{0,25}?\bprompts?\b'
+      - '\bgive\s+me\s+the\s+(implementation|code|fix|answer|output)\b'
+      - '\b(don''?t|do\s+not|no\s+need|not\s+need|without|no)\b[^.!?\n]{0,40}?\bprompts?\b'
     practices:
       - delusional_amplifier
       - lauren_tan_verification
@@ -83,9 +92,13 @@ intents:
       roadmap, or step-by-step execution strategy before coding.
     match_patterns:
       - '(^|\s)/plan\b'
-      - '\b(create|make|write|draft|build|design)\s+(a|an|me\s+a|the)?\s*(detailed\s+|implementation\s+|execution\s+|migration\s+)?plan\b'
-      - '\b(architect|plan\s+out|design\s+a\s+strategy\s+for)\b'
-    exclude_patterns: []
+      - '\b(?:create|make|write|draft|build|design|give\s+me|need|put\s+together|lay\s+out)\s+(?:(?:me|a|an|the|this|that|one|another|some)\s+)?(?:[\w<>''-]+\s+){0,2}plans?\b'
+      - '\b(?:a|an|the|my|this|your|our)\s+(?:[\w<>''-]+\s+){0,1}plan\s+(?:for|to)\b'
+      - '\bplan\s+to\b'
+      - '\b(architect|design\s+a\s+strategy\s+for)\b'
+    exclude_patterns:
+      - '\b(commit|push|execute|implement|follow|run|carry\s+out|apply|ship)\s+(the|this|that|above|these|those|it)\b[^.!?\n]{0,25}?\bplan\b'
+      - '\b(don''?t|do\s+not|no\s+need|not\s+need|without|no)\b[^.!?\n]{0,40}?\bplans?\b'
     practices:
       - delusional_amplifier
       - plan_invariants_and_gate

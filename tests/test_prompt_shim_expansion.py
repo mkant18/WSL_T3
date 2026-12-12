@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from wsl_t3 import prompt_shim, tokens
+from wsl_t3 import prompt_shim, shim_review, tokens
 
 ROOT = Path(__file__).resolve().parents[1]
 CORPUS = ROOT / "fixtures" / "shim_corpus" / "shim_corpus.jsonl"
@@ -139,3 +139,99 @@ def test_negated_rows_do_not_fire_existing_intents():
     bad = [r["id"] for r in _rows() if r["label"] == "negated"
            and prompt_shim.evaluate(r["text"], rules=rules, offline=True, mode_override="off")["intents"]]
     assert not bad, bad
+
+
+# ── Phase 2: tightened create_plan / create_prompt + prose-isolated Layer 1 ──
+
+BASELINE_FP_INTENTS = {
+    "create_prompt:recall:0248": "create_prompt",  # "<w> revert, but make a prompt that ..."
+    "create_plan:recall:0292": "create_plan",      # "... and plan out an ..."
+    "create_plan:recall:0293": "create_plan",      # "... plan out a run at ..."
+    "create_plan:recall:0296": "create_plan",      # "Please plan out an ..."
+}
+
+
+@pytest.mark.parametrize("row_id", sorted(BASELINE_FP_INTENTS))
+def test_baseline_false_positive_no_longer_fires(row_id):
+    row = next(r for r in _rows() if r["id"] == row_id)
+    assert row["label"] == "neg"
+    hits = prompt_shim.match_deterministic(row["text"], prompt_shim.load_rules())
+    assert BASELINE_FP_INTENTS[row_id] not in hits, (row_id, hits)
+
+
+def test_plan_out_phrase_is_no_longer_a_plan_trigger():
+    rules = prompt_shim.load_rules()
+    assert "create_plan" not in prompt_shim.match_deterministic("plan out the rollout for the auth layer", rules)
+
+
+def test_fenced_code_never_triggers_plan_or_prompt_intents():
+    rules = prompt_shim.load_rules()
+    for snippet in ("create a plan for the migration", "write a prompt for the agent"):
+        text = f"The test log is below, please fix it.\n```python\n# {snippet}\nprint('x')\n```\nThanks."
+        hits = prompt_shim.match_deterministic(text, rules)
+        assert "create_plan" not in hits and "create_prompt" not in hits, (snippet, hits)
+
+
+def test_same_phrases_in_prose_still_trigger():
+    rules = prompt_shim.load_rules()
+    assert "create_plan" in prompt_shim.match_deterministic("Please create a plan for the migration.", rules)
+    assert "create_prompt" in prompt_shim.match_deterministic("Please write a prompt for the agent.", rules)
+
+
+def test_match_code_intent_scans_full_prompt_including_fences():
+    rules = copy.deepcopy(prompt_shim.load_rules())
+    rules["intents"]["create_plan"]["match_code"] = True
+    text = "Log:\n```\ncreate a plan\n```"
+    assert "create_plan" in prompt_shim.match_deterministic(text, rules)
+
+
+def test_extract_features_isolates_prose_code_and_flags():
+    text = ("Fix this:\n```python\nprint('x')\n```\n"
+            "Traceback (most recent call last):\n  File \"a.py\", line 3\nValueError: bad")
+    f = prompt_shim.extract_features(text, cwd="/work/repo")
+    assert "print('x')" not in f["prose_text"] and "print('x')" in f["code_text"]
+    assert "```" not in f["prose_text"]
+    assert f["has_stack_trace"] is True
+    assert f["starts_with_slash"] is False
+    assert f["cwd"] == "/work/repo"
+
+    g = prompt_shim.extract_features("  /plan migrate auth", None)
+    assert g["starts_with_slash"] is True and g["cwd"] == "" and g["code_text"] == ""
+    assert g["has_stack_trace"] is False
+
+
+def test_stack_trace_patterns_match_prose_only_when_trace_present(tmp_path):
+    rules_file = tmp_path / "prompt_practices.yaml"
+    data = yaml.safe_load(prompt_shim.DEFAULT_RULES_PATH.read_text(encoding="utf-8"))
+    data["intents"]["probe_trace"] = {
+        "enabled": True,
+        "description": "probe",
+        "match_patterns": [r"\bnever-matches-this-token\b"],
+        "stack_trace_patterns": [r"\bKeyError\b"],
+        "practices": ["delusional_amplifier"],
+    }
+    rules_file.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    rules = prompt_shim.load_rules(rules_file)
+    assert "probe_trace" in prompt_shim.match_deterministic("Crashed:\nKeyError: 'k' in handler", rules)
+    assert "probe_trace" not in prompt_shim.match_deterministic("Why does KeyError matter here?", rules)
+
+
+def test_match_deterministic_cwd_is_optional_and_backward_compatible():
+    rules = prompt_shim.load_rules()
+    text = "Create a prompt for triaging GitHub issues"
+    assert prompt_shim.match_deterministic(text, rules) == prompt_shim.match_deterministic(text, rules, cwd="/x")
+
+
+def test_corpus_gate_per_intent_precision_recall_and_no_negated_fire():
+    rules = prompt_shim.load_rules()
+    rows = _rows()
+    gated = {i for i, v in rules["intents"].items() if v["enabled"]} & {r["intent"].split(":")[0] for r in rows}
+    assert {"create_plan", "create_prompt"} <= gated
+    for scope, subset in (("overall", rows), ("held", [r for r in rows if r["split"] == "held"])):
+        report = shim_review.replay(rules, subset)
+        assert report["negated_fired"] == 0, (scope, report["negated_fired"])
+        for iid in sorted(gated):
+            c = report["intents"].get(iid)
+            assert c is not None and c["n_pos"] > 0, (scope, iid)
+            assert c["precision"] is not None and c["precision"] >= 0.90, (scope, iid, c)
+            assert c["recall"] >= 0.60, (scope, iid, c)

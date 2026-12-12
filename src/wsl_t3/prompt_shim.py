@@ -93,6 +93,25 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
+_FENCE_RE = re.compile(r"```.*?```", re.S)
+_STACK_TRACE_RE = re.compile(
+    r"Traceback \(most recent call last\):|File \"[^\"]+\", line \d+|\b\w+(?:Error|Exception):"
+)
+
+
+def extract_features(prompt: str, cwd: str | None = None) -> dict[str, Any]:
+    """Cheap structural features for Layer 1. Fenced code is split out so pasted logs or snippets never match prose rules."""
+    text = prompt or ""
+    prose_text = _FENCE_RE.sub(" ", text)
+    return {
+        "prose_text": prose_text,
+        "code_text": "\n".join(_FENCE_RE.findall(text)),
+        "has_stack_trace": bool(_STACK_TRACE_RE.search(text)),
+        "starts_with_slash": prose_text.lstrip().startswith("/"),
+        "cwd": cwd or "",
+    }
+
+
 def _compile_list(patterns: list[str] | None, label: str) -> list[re.Pattern]:
     out = []
     for p in patterns or []:
@@ -149,6 +168,8 @@ def load_rules(path: Path | None = None) -> dict[str, Any]:
             "description": str(spec.get("description") or iid).strip(),
             "match_re": _compile_list(spec.get("match_patterns"), f"intents.{iid}.match_patterns"),
             "exclude_re": _compile_list(spec.get("exclude_patterns"), f"intents.{iid}.exclude_patterns"),
+            "match_code": bool(spec.get("match_code", False)),
+            "stack_trace_re": _compile_list(spec.get("stack_trace_patterns"), f"intents.{iid}.stack_trace_patterns"),
             "practices": pids,
         }
 
@@ -197,15 +218,24 @@ def is_opted_out_globally(prompt: str, rules: dict[str, Any]) -> bool:
     return any(rx.search(prompt) for rx in rules["global_opt_out_re"])
 
 
-def match_deterministic(prompt: str, rules: dict[str, Any]) -> list[str]:
-    """Layer 1: return enabled intent IDs whose match_patterns hit and exclude_patterns do not."""
+def match_deterministic(prompt: str, rules: dict[str, Any], *, cwd: str | None = None) -> list[str]:
+    """Layer 1: return enabled intent IDs whose match_patterns hit and exclude_patterns do not.
+
+    Patterns run against fenced-code-stripped prose unless the intent sets match_code: true. A stack trace in the
+    prompt also lets an intent's stack_trace_patterns match prose (for structural fix_bug-style assists)."""
+    feats = extract_features(prompt, cwd)
+    prose = feats["prose_text"]
     hits: list[str] = []
     for iid, intent in rules["intents"].items():
         if not intent["enabled"]:
             continue
-        if any(rx.search(prompt) for rx in intent["match_re"]):
-            if not any(rx.search(prompt) for rx in intent["exclude_re"]):
-                hits.append(iid)
+        scope = prompt if intent.get("match_code") else prose
+        trace = feats["has_stack_trace"] and any(rx.search(prose) for rx in intent.get("stack_trace_re", []))
+        if not (trace or any(rx.search(scope) for rx in intent["match_re"])):
+            continue
+        if any(rx.search(scope) for rx in intent["exclude_re"]):
+            continue
+        hits.append(iid)
     return hits
 
 
@@ -517,6 +547,7 @@ def evaluate(
     offline: bool = False,
     mode_override: str | None = None,
     no_cache: bool = False,
+    cwd: str | None = None,
 ) -> dict[str, Any]:
     """Run the full Layer 0 -> Layer 1 -> Layer 2 -> Contradiction Filter -> Render pipeline."""
     t0 = time.perf_counter()
@@ -530,7 +561,7 @@ def evaluate(
         return _empty_result("global_opt_out", t0)
 
     # Layer 1: deterministic YAML rules
-    l1_intents = match_deterministic(text, rules)
+    l1_intents = match_deterministic(text, rules, cwd=cwd)
 
     # Layer 2: Jev semantic classification
     mode = (mode_override or rules["jev"]["mode"] or "fallback").lower()
