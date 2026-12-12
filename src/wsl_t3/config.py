@@ -66,6 +66,34 @@ def _apply_telemetry_defaults_and_env(cfg):
         )
 
 
+_SKILLOPT_DEFAULTS = {
+    "edit_budget_skill": 3,
+    "edit_budget_shim": 2,
+    "edit_budget_telemetry": 2,
+    "max_skill_tokens": 400,
+    "min_skill_sessions": 3,
+    "tie_breaker": "shorter",
+    "require_no_regression": True,
+    "provenance_marker": "[wsl-t3:opt:v1]",
+    "meta_skill_path": "state/skillopt/meta_skill.md",
+    "candidates_dir": "state/candidates",
+    "sleep_max_input_tokens": 4000,
+    "slow_update_interval_days": 7,
+    "file_degraded_issue": True,
+}
+
+
+def _apply_skillopt_defaults(cfg):
+    so = cfg.get("skillopt")
+    if so is None:
+        so = cfg["skillopt"] = {}
+    if not isinstance(so, dict):
+        raise SystemExit("config.yaml: 'skillopt' must be a mapping")
+    for k, v in _SKILLOPT_DEFAULTS.items():
+        if so.get(k) is None:
+            so[k] = copy.deepcopy(v)
+
+
 def _load_env():
     f = ROOT / ".env"
     if f.exists():
@@ -87,6 +115,7 @@ def load():
         ("pi_extensions_dir", "~/.pi/agent/extensions"),
         ("hermes_config", "~/.hermes/config.yaml"),
         ("prompt_practices", "harness/prompt_practices.yaml"),
+        ("telemetry_rules", "harness/telemetry_rules.yaml"),
     ):
         p.setdefault(k, default)
     for k, v in list(p.items()):
@@ -97,6 +126,8 @@ def load():
             p[k] = q if q.is_absolute() else ROOT / q
     if os.environ.get("WSL_T3_SHIM_RULES"):
         p["prompt_practices"] = Path(os.environ["WSL_T3_SHIM_RULES"]).expanduser()
+    if os.environ.get("WSL_T3_TELEMETRY_RULES"):
+        p["telemetry_rules"] = Path(os.environ["WSL_T3_TELEMETRY_RULES"]).expanduser()
     if os.environ.get("WSL_T3_PROJECTS_ROOT"):
         p["projects_root"] = Path(os.environ["WSL_T3_PROJECTS_ROOT"])
     if os.environ.get("WSL_T3_STATE_DIR"):
@@ -106,6 +137,7 @@ def load():
     if os.environ.get("WSL_T3_COOKIES_BROWSER") is not None:
         cfg["acquire"]["cookies_browser"] = os.environ["WSL_T3_COOKIES_BROWSER"]
     _apply_telemetry_defaults_and_env(cfg)
+    _apply_skillopt_defaults(cfg)
     p["state_dir"].mkdir(parents=True, exist_ok=True)
     cfg["root"] = ROOT
     return cfg

@@ -1,0 +1,22 @@
+{"skill": "delusional-amplifier", "split": "dev", "prompt": "Help me plan and optimize our build pipeline to be faster", "expected_trigger": true, "required_terms": ["invariant", "gate"]}
+{"skill": "delusional-amplifier", "split": "dev", "prompt": "Design a better caching architecture for our API service", "expected_trigger": true, "required_terms": ["10x", "gate"]}
+{"skill": "delusional-amplifier", "split": "dev", "prompt": "Fix this typo in README.md line 4", "expected_trigger": false, "required_terms": []}
+{"skill": "delusional-amplifier", "split": "held", "prompt": "Architect a self-improving test harness for our monorepo", "expected_trigger": true, "required_terms": ["invariant", "gate"]}
+{"skill": "delusional-amplifier", "split": "held", "prompt": "What does git status show right now?", "expected_trigger": false, "required_terms": []}
+{"skill": "grill-me", "split": "dev", "prompt": "Interview me relentlessly about my migration plan before writing code", "expected_trigger": true, "required_terms": ["question"]}
+{"skill": "grill-me", "split": "dev", "prompt": "Grill me on every branch of this auth design tree", "expected_trigger": true, "required_terms": ["decision"]}
+{"skill": "grill-me", "split": "dev", "prompt": "Run pytest on tests/test_harness.py", "expected_trigger": false, "required_terms": []}
+{"skill": "grill-me", "split": "held", "prompt": "Walk through my RFC and ask tough questions until we resolve all design gaps", "expected_trigger": true, "required_terms": ["question"]}
+{"skill": "grill-me", "split": "held", "prompt": "Rename foo.py to bar.py", "expected_trigger": false, "required_terms": []}
+{"skill": "wayfinder", "split": "dev", "prompt": "Check my current project status and route me to the right next workflow", "expected_trigger": true, "required_terms": ["route"]}
+{"skill": "wayfinder", "split": "dev", "prompt": "Help me navigate my active tasks across repos", "expected_trigger": true, "required_terms": ["workflow"]}
+{"skill": "wayfinder", "split": "held", "prompt": "Orient me in this workspace and suggest the next concrete step", "expected_trigger": true, "required_terms": ["next"]}
+{"skill": "wayfinder", "split": "held", "prompt": "Format this JSON blob", "expected_trigger": false, "required_terms": []}
+{"skill": "wsl-t3-audit", "split": "dev", "prompt": "Run our weekly telemetry audit and stage harness fixes", "expected_trigger": true, "required_terms": ["audit", "prepare"]}
+{"skill": "wsl-t3-audit", "split": "dev", "prompt": "Review friction clusters from the last 7 days and propose hook or skill upgrades", "expected_trigger": true, "required_terms": ["friction", "lever"]}
+{"skill": "wsl-t3-audit", "split": "held", "prompt": "Audit the harness health score and check for degraded patches", "expected_trigger": true, "required_terms": ["audit", "evaluate"]}
+{"skill": "wsl-t3-audit", "split": "held", "prompt": "Ingest this Instagram reel URL", "expected_trigger": false, "required_terms": []}
+{"skill": "wsl-t3-ingest", "split": "dev", "prompt": "Ingest https://www.instagram.com/reel/ABC123/ into our harness", "expected_trigger": true, "required_terms": ["ingest", "finalize"]}
+{"skill": "wsl-t3-ingest", "split": "dev", "prompt": "Extract repos and practices from this Instagram reel link", "expected_trigger": true, "required_terms": ["ingest", "verdict"]}
+{"skill": "wsl-t3-ingest", "split": "held", "prompt": "Process this reel URL and judge whether it should upgrade the harness", "expected_trigger": true, "required_terms": ["ingest", "prepare"]}
+{"skill": "wsl-t3-ingest", "split": "held", "prompt": "Run the weekly telemetry audit", "expected_trigger": false, "required_terms": []}

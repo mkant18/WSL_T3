@@ -460,6 +460,53 @@ def _source_base_dir(pattern: str) -> Path:
 _HEAD_SCAN_BYTES = 16384
 
 
+def load_telemetry_rules(cfg: dict) -> dict:
+    """Load editable telemetry detector/threshold rules from harness/telemetry_rules.yaml (fail-open)."""
+    p = (cfg.get("paths") or {}).get("telemetry_rules")
+    if not p:
+        return {"thresholds": {}, "detectors": {}}
+    path = Path(p)
+    if not path.is_file():
+        return {"thresholds": {}, "detectors": {}}
+    try:
+        import yaml
+        data = yaml.safe_load(path.read_text()) or {}
+        if not isinstance(data, dict):
+            return {"thresholds": {}, "detectors": {}}
+        return {
+            "thresholds": data.get("thresholds") if isinstance(data.get("thresholds"), dict) else {},
+            "detectors": data.get("detectors") if isinstance(data.get("detectors"), dict) else {},
+        }
+    except Exception:
+        return {"thresholds": {}, "detectors": {}}
+
+
+def _provenance_markers(cfg: dict) -> tuple[bytes, ...]:
+    markers = []
+    so_marker = (cfg.get("skillopt") or {}).get("provenance_marker")
+    if isinstance(so_marker, str) and so_marker.strip():
+        markers.append(so_marker.strip())
+    rules = load_telemetry_rules(cfg)
+    for m in (rules.get("detectors") or {}).get("provenance_markers") or []:
+        if isinstance(m, str) and m.strip() and m.strip() not in markers:
+            markers.append(m.strip())
+    if not markers:
+        markers = ["[wsl-t3:opt:v1]", "[skillopt-sleep:"]
+    return tuple(m.encode("utf-8") for m in markers)
+
+
+def _has_provenance_marker(path: Path, markers: tuple[bytes, ...]) -> bool:
+    """Fast head-scan check for optimizer/replay provenance markers (anti-reingestion)."""
+    if not markers:
+        return False
+    try:
+        with open(path, "rb") as f:
+            head = f.read(_HEAD_SCAN_BYTES)
+    except OSError:
+        return False
+    return any(m in head for m in markers)
+
+
 def _first_cwd(path: Path) -> str | None:
     """First cwd recorded near the head of a session file (claude: top-level, codex: payload)."""
     try:
@@ -1325,12 +1372,16 @@ def sync(cfg: dict, quiet: bool = False) -> dict:
     counters = {"bytes_read": 0, "signals_added": 0, "turns_added": 0, "files_read": 0, "records_skipped": 0}
     files_seen = files_skipped = files_failed = 0
     out_of_budget = False
+    prov_markers = _provenance_markers(cfg)
 
     for src in tcfg.get("sources", []):
         if out_of_budget:
             break
         host = src.get("host", "claude")
         parser = PARSERS.get(host)
+        if not parser:
+            from . import telemetry_opt
+            parser = telemetry_opt.EXTRA_PARSERS.get(host)
         if not parser:
             continue
         pat = src.get("glob", "")
@@ -1368,6 +1419,9 @@ def sync(cfg: dict, quiet: bool = False) -> dict:
                     files_skipped += 1
                     continue
                 if _excluded(p, base_dir, host, cfg):
+                    continue
+                if _has_provenance_marker(p, prov_markers):
+                    files_skipped += 1
                     continue
                 files_seen += 1
                 if _sync_file(st, cfg, parser, path_str, host, base_dir, st_info, cur,

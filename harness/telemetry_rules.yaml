@@ -1,0 +1,24 @@
+# Editable telemetry detector & threshold rules for wsl_t3.
+# Managed via SkillOpt / telemetry-opt and gated against fixtures/telemetry/labels.json (P/R >= 0.90).
+version: 1
+
+thresholds:
+  tfidf_threshold: 0.35
+  fastembed_threshold: 0.72
+  min_cluster_sessions: 2
+  window_max_tokens: 150
+  eval_min_turns: 10
+  eval_health_drop: 5.0
+  eval_win_drop_ratio: 0.6
+
+detectors:
+  # Additional benign phrases that suppress false-positive FRICTION cues
+  extra_benign_phrases: []
+  # Additional anchored FRICTION displeasure/correction regexes (applied to short human turns)
+  extra_friction_patterns: []
+  # Additional WIN approval regexes
+  extra_win_patterns: []
+  # Provenance markers: sessions containing any of these are skipped (anti-reingestion)
+  provenance_markers:
+    - "[wsl-t3:opt:v1]"
+    - "[skillopt-sleep:"

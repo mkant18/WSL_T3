@@ -20,6 +20,7 @@ paths:
   pi_extensions_dir: ~/.pi/agent/extensions        # install links harness/extensions/pi/*.mjs here
   hermes_config: ~/.hermes/config.yaml  # install merges harness/hooks/hermes/*.yaml here
   prompt_practices: harness/prompt_practices.yaml  # editable prompt shim rules
+  telemetry_rules: harness/telemetry_rules.yaml    # editable telemetry detector & threshold rules
   shim: ~/.local/bin/wsl-t3             # global command (needs ~/.local/bin on PATH)
   backup_dir: ~/.local/state/wsl_t3/backups   # pre-existing files are moved here before linking
   state_dir: state                      # relative to repo
@@ -98,3 +99,18 @@ telemetry:
   eval_min_turns: 10
   eval_health_drop: 5.0
   eval_win_drop_ratio: 0.6
+
+skillopt:
+  edit_budget_skill: 3                  # L_t constant budget for SKILL.md edits
+  edit_budget_shim: 2                   # L_t constant budget for prompt_practices.yaml edits
+  edit_budget_telemetry: 2              # L_t constant budget for telemetry_rules.yaml edits
+  max_skill_tokens: 400                 # hard cap (wayfinder overrides to 800)
+  min_skill_sessions: 3                 # sessions required before proposing skill edits
+  tie_breaker: shorter                  # darwin-skill ratchet: ties accepted only if strictly fewer tokens
+  require_no_regression: true           # SkillOpt-Sleep gate_no_regression on held-out corpus
+  provenance_marker: "[wsl-t3:opt:v1]"  # replay/optimizer sessions carry this and are skipped by telemetry
+  meta_skill_path: state/skillopt/meta_skill.md
+  candidates_dir: state/candidates
+  sleep_max_input_tokens: 4000
+  slow_update_interval_days: 7
+  file_degraded_issue: true             # file a deduplicated GitHub issue before SessionStart warning
