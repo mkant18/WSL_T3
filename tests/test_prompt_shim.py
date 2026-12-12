@@ -51,28 +51,30 @@ def test_layer1_deterministic_intents_and_token_budget():
     assert r_prompt["matched"]
     assert r_prompt["source"] == "yaml"
     assert r_prompt["intents"] == ["create_prompt"]
-    assert r_prompt["active_practices"] == ["delusional_amplifier", "lauren_tan_verification"]
-    assert "Active practices: Delusional Amplifier, Lauren Tan Verification" in r_prompt["text"]
+    assert r_prompt["active_practices"] == ["delusional_amplifier", "lauren_tan_verification", "ponytail_default"]
+    assert "Active practices: Delusional Amplifier, Lauren Tan Verification, Ponytail" in r_prompt["text"]
     assert r_prompt["tokens"] <= rules["max_injected_tokens"]
 
     r_plan = prompt_shim.evaluate("/plan migrate our auth layer to OAuth2", rules=rules, offline=True)
     assert r_plan["matched"]
     assert "create_plan" in r_plan["intents"]
-    assert set(r_plan["active_practices"]) == {"delusional_amplifier", "plan_invariants_and_gate"}
+    assert set(r_plan["active_practices"]) == {"delusional_amplifier", "plan_invariants_and_gate", "ponytail_default"}
     assert r_plan["tokens"] <= rules["max_injected_tokens"]
 
     r_skill = prompt_shim.evaluate("Which skill should I use for auditing Postgres?", rules=rules, offline=True)
     assert r_skill["matched"]
     assert r_skill["intents"] == ["use_skills"]
-    assert r_skill["active_practices"] == ["skill_router_discipline"]
+    assert r_skill["active_practices"] == ["skill_router_discipline", "ponytail_default"]
 
-    # Exclude pattern prevents false positive on "prompt shim"
+    # Exclude pattern prevents false positive on "prompt shim": no intent, only the always_on practice fires
     r_excl = prompt_shim.evaluate("Refactor the prompt shim regex compiler", rules=rules, offline=True)
-    assert not r_excl["matched"] and r_excl["intents"] == []
+    assert r_excl["intents"] == [] and r_excl["active_practices"] == ["ponytail_default"]
 
-    # Non-matching prompt produces 0 tokens offline
+    # Non-matching prompt: no intents, ponytail_default still fires (always_on) within budget
     r_ord = prompt_shim.evaluate("What port does the dev server listen on?", rules=rules, offline=True)
-    assert not r_ord["matched"] and r_ord["tokens"] == 0
+    assert r_ord["matched"] and r_ord["intents"] == [] and r_ord["source"] == "always_on"
+    assert r_ord["active_practices"] == ["ponytail_default"] and 0 < r_ord["tokens"] <= rules["max_injected_tokens"]
+    assert "Matched intents" not in r_ord["text"]
 
     r_bug = prompt_shim.evaluate("Fix the off-by-one bug in pagination.py line 42", rules=rules, offline=True)
     assert r_bug["matched"] and "fix_bug" in r_bug["intents"]
@@ -89,7 +91,7 @@ def test_per_practice_contradiction_opt_out():
     )
     assert r1["matched"]
     assert r1["suppressed_practices"] == ["delusional_amplifier"]
-    assert r1["active_practices"] == ["lauren_tan_verification"]
+    assert r1["active_practices"] == ["lauren_tan_verification", "ponytail_default"]
     assert "Delusional Amplifier" not in r1["text"]
     assert "Lauren Tan Verification" in r1["text"]
 
@@ -101,18 +103,18 @@ def test_per_practice_contradiction_opt_out():
     )
     assert r2["matched"]
     assert r2["suppressed_practices"] == ["lauren_tan_verification"]
-    assert r2["active_practices"] == ["delusional_amplifier"]
+    assert r2["active_practices"] == ["delusional_amplifier", "ponytail_default"]
     assert "Lauren Tan Verification" not in r2["text"]
     assert "Delusional Amplifier" in r2["text"]
 
-    # Contradict both -> nothing injected
+    # Contradict both intent practices -> only the always_on practice remains
     r3 = prompt_shim.evaluate(
         "Write a prompt, not delusional and without verification",
         rules=rules,
         offline=True,
     )
-    assert not r3["matched"]
-    assert r3["text"] == ""
+    assert r3["matched"] and r3["active_practices"] == ["ponytail_default"]
+    assert "Delusional" not in r3["text"] and "Lauren" not in r3["text"]
     assert set(r3["suppressed_practices"]) == {"delusional_amplifier", "lauren_tan_verification"}
 
 
@@ -150,20 +152,20 @@ def test_layer2_jev_fallback_cache_and_contradiction(monkeypatch, tmp_path):
     assert len(calls) == 1
     assert r_l2["matched"] and r_l2["source"] == "jev"
     assert r_l2["intents"] == ["create_prompt"]
-    assert r_l2["active_practices"] == ["delusional_amplifier", "lauren_tan_verification"]
+    assert r_l2["active_practices"] == ["delusional_amplifier", "lauren_tan_verification", "ponytail_default"]
     assert r_l2["jev"]["cache"] == "miss"
 
     # 3. Repeat prompt hits L2 SQLite cache (still 1 HTTP call total)
     r_cached = prompt_shim.evaluate(nl_prompt, rules=rules)
     assert len(calls) == 1
     assert r_cached["jev"]["cache"] == "hit"
-    assert r_cached["active_practices"] == ["delusional_amplifier", "lauren_tan_verification"]
+    assert r_cached["active_practices"] == ["delusional_amplifier", "lauren_tan_verification", "ponytail_default"]
 
     # 4. Contradiction still strips practice on Jev-matched prompt
     nl_no_delus = "Help me word instructions for a background agent, don't make it delusional"
     r_opt = prompt_shim.evaluate(nl_no_delus, rules=rules)
     assert len(calls) == 2
-    assert r_opt["active_practices"] == ["lauren_tan_verification"]
+    assert r_opt["active_practices"] == ["lauren_tan_verification", "ponytail_default"]
     assert r_opt["suppressed_practices"] == ["delusional_amplifier"]
 
     # 5. Editing YAML changes rules hash -> auto-invalidates cache for original prompt
@@ -188,7 +190,7 @@ def test_layer2_jev_fail_open_on_error(monkeypatch, tmp_path):
 
     # Jev fails -> degraded=True, never raises, returns empty gracefully
     res = prompt_shim.evaluate("Help me word instructions for an agent", rules=rules)
-    assert not res["matched"]
+    assert res["intents"] == [] and res["active_practices"] == ["ponytail_default"]  # fail-open: always_on only
     assert res["jev"]["degraded"] is True
 
     # Augment mode with Layer 1 hit + Jev failure -> Layer 1 still succeeds!
@@ -264,12 +266,15 @@ def test_enable_disable_manipulation(tmp_path):
     prompt_shim.set_enabled("delusional_amplifier", False, path=rpath)
     rules = prompt_shim.load_rules(rpath)
     res = prompt_shim.evaluate("Create a prompt for triage", rules=rules, offline=True)
-    assert res["active_practices"] == ["lauren_tan_verification"]
+    assert res["active_practices"] == ["lauren_tan_verification", "ponytail_default"]
 
     prompt_shim.set_enabled("delusional_amplifier", True, path=rpath)
     rules = prompt_shim.load_rules(rpath)
     res2 = prompt_shim.evaluate("Create a prompt for triage", rules=rules, offline=True)
-    assert res2["active_practices"] == ["delusional_amplifier", "lauren_tan_verification"]
+    assert res2["active_practices"] == ["delusional_amplifier", "lauren_tan_verification", "ponytail_default"]
+    prompt_shim.set_enabled("ponytail_default", False, path=rpath)
+    res3 = prompt_shim.evaluate("What port does the dev server listen on?", rules=prompt_shim.load_rules(rpath), offline=True)
+    assert not res3["matched"] and res3["active_practices"] == []
 
 
 def test_multihost_harness_install_and_preservation(tmp_path, monkeypatch):

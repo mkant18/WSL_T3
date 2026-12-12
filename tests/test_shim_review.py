@@ -3,7 +3,7 @@ import json
 import subprocess
 import sys
 
-from wsl_t3 import audit, prompt_shim, shim_review
+from wsl_t3 import audit, prompt_shim, shim_review, tokens
 
 
 def _rules():
@@ -11,6 +11,8 @@ def _rules():
     r = prompt_shim.load_rules()
     for p in r["practices"].values():
         p["instruction"] = "Short compliant instruction."
+        if p.get("levels"):
+            p["levels"] = {k: "Short compliant instruction." for k in p["levels"]}
     return r
 
 
@@ -191,3 +193,100 @@ def test_transcript_thinking_only_entry_does_not_swallow_reply(tmp_path):
     assert replies[sid] == ["Active practices: plan first."]
     c = shim_review.compliance(events, projects_dir=tmp_path)
     assert c["checked_turns"] >= 1 and c["compliant_turns"] == 1
+
+
+# ── Phase 1: budget() checks (per-practice, per-intent+always_on+cwd, worst pair) ──
+
+def test_budget_clean_on_live_rules_has_no_findings():
+    r = prompt_shim.load_rules()
+    b = shim_review.budget(r)
+    assert b["cap"] == 350 and b["over"] == [] and b["over_cap_intents"] == [] and b["over_cap_pairs"] == []
+    assert not any(b["per_intent_dropped"].values()) and not b["dropped_pairs"]
+    assert b["ellipsis"] == [] and b["truncated"] == []
+    assert b["worst_single_tokens"] <= b["cap"] and b["worst_pair_tokens"] <= b["cap"]
+    assert not [f for f in shim_review.findings(b, None, None, None, r) if f["kind"] == "budget"]
+
+
+def test_budget_does_not_sum_whole_catalog():
+    """A large catalog of disjoint intents must not trip the cap: only intent+always_on+cwd (and pairs) count."""
+    r = _rules()
+    proto = r["practices"]["prove_it_works"]
+    proto_intent = r["intents"]["create_plan"]
+    for n in range(120):
+        r["practices"][f"extra_{n}"] = dict(proto, id=f"extra_{n}", instruction="Short compliant instruction.", priority=10)
+        r["intents"][f"extra_intent_{n}"] = dict(proto_intent, id=f"extra_intent_{n}", practices=[f"extra_{n}"])
+    catalog = sum(tokens.count(p["instruction"]) for p in r["practices"].values())
+    b = shim_review.budget(r)
+    assert catalog > b["cap"]  # a whole-catalog sum would have been flagged
+    assert b["over_cap_intents"] == [] and b["over_cap_pairs"] == [] and b["over"] == []
+
+
+def test_budget_flags_practice_over_40_tokens():
+    r = _rules()
+    r["practices"]["ponytail_default"]["instruction"] = "word " * 60
+    b = shim_review.budget(r)
+    assert "ponytail_default" in b["over"]
+    kinds = [(f["kind"], f["target"]) for f in shim_review.findings(b, None, None, None, r)]
+    assert ("budget", "ponytail_default") in kinds
+
+
+def test_budget_flags_level_variant_over_40_tokens():
+    r = _rules()
+    r["practices"]["ponytail_default"]["levels"]["ultra"] = "word " * 60
+    assert "ponytail_default" in shim_review.budget(r)["over"]
+
+
+def test_budget_flags_pair_over_cap_when_each_intent_alone_fits():
+    r = _rules()
+    for p in r["practices"].values():
+        p["instruction"] = "word " * 35
+        for k in p.get("levels") or {}:
+            p["levels"][k] = "word " * 35
+    # Make every enabled intent use a distinct single practice so singles fit but a pair does not.
+    ids = [k for k, p in r["practices"].items() if not p.get("always_on") and not p.get("cwd_re")]
+    enabled = [i for i, v in r["intents"].items() if v["enabled"]]
+    for n, iid in enumerate(enabled):
+        r["intents"][iid]["practices"] = [ids[n % len(ids)]]
+    r["max_injected_tokens"] = 0
+    b0 = shim_review.budget(r)
+    r["max_injected_tokens"] = b0["worst_single_tokens"] + 5
+    b = shim_review.budget(r)
+    assert b["over_cap_intents"] == []
+    assert b["over_cap_pairs"], b["worst_pair_tokens"]
+    kinds = [f["kind"] for f in shim_review.findings(b, None, None, None, r)]
+    assert "budget" in kinds
+
+
+def test_budget_flags_priority_drop_and_ellipsis():
+    r = _rules()
+    r["max_injected_tokens"] = 60  # too small for plan intent + always_on + cwd practices
+    b = shim_review.budget(r)
+    assert b["over_cap_intents"] or any(b["per_intent_dropped"].values())
+    msgs = " ".join(f["msg"] for f in shim_review.findings(b, None, None, None, r) if f["kind"] == "budget")
+    assert "cap" in msgs or "dropped" in msgs
+    r2 = _rules()
+    r2["practices"]["ponytail_default"]["instruction"] = "Reuse helpers... then stop."
+    assert shim_review.budget(r2)["ellipsis"]
+
+
+def test_budget_counts_skill_hints_in_scenarios():
+    r = _rules()
+    base = shim_review.budget(r)["per_intent_tokens"]["create_plan"]
+    r["intents"]["create_plan"]["skill_hints"] = ["alpha-skill", "beta-skill", "gamma-skill"]
+    assert shim_review.budget(r)["per_intent_tokens"]["create_plan"] > base
+
+
+def test_budget_includes_always_on_no_intent_scenario():
+    r = _rules()
+    b = shim_review.budget(r)
+    assert "(always_on)" in b["per_intent_tokens"]
+    r["practices"]["ponytail_default"]["enabled"] = False
+    assert "ponytail_default" not in shim_review.budget(r).get("over", [])
+
+
+def test_shim_review_cli_reports_budget_lines_and_no_budget_findings(tmp_path):
+    env = {**__import__("os").environ, "WSL_T3_STATE_DIR": str(tmp_path), "WSL_T3_SHIM_NO_LOG": "1"}
+    out = subprocess.run([sys.executable, "-m", "wsl_t3.cli", "shim", "review"], capture_output=True, text=True, env=env)
+    text = out.stdout + out.stderr
+    assert "over-40: none" in text, text
+    assert "[budget" not in text, text

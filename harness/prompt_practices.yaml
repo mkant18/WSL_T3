@@ -4,7 +4,7 @@
 version: 1
 
 settings:
-  max_injected_tokens: 250   # hard invariant: worst-case rendered injection <= 250
+  max_injected_tokens: 350   # hard invariant: worst-case rendered injection <= 350
   session_cooldown_turns: 25 # inject once per session; re-inject on intent-set change or after this many matched turns
   global_opt_out_patterns:
     - '\b(--no-shim|no-shim|skip\s+shim|disable\s+shim)\b'
@@ -19,7 +19,7 @@ settings:
 practices:
   delusional_amplifier:
     enabled: true
-    priority: 60
+    priority: 88   # 10x ambition/leverage on design; ponytail_default keeps execution to the minimum complete diff
     title: Delusional Amplifier
     instruction: >-
       Name the timid axis (speed, tokens, simplicity, ergonomics,
@@ -89,15 +89,18 @@ practices:
     opt_out_patterns:
       - '\b(skip|no|without|omit)\s+(?:the\s+)?(?:baseline|benchmarks?|benchmarking|measurements?)\b'
 
-  surgical_scope:
+  ponytail_default:
     enabled: true
-    priority: 70
-    title: Surgical Scope
+    always_on: true   # fires on every non-trivial, non-opted-out prompt, even with no intent match
+    priority: 98
+    title: Ponytail
     instruction: >-
-      Match existing repo patterns and helpers before inventing new ones. Write minimum code needed; avoid speculative abstractions or unrequested edits.
-    opt_out_patterns:
-      - '\b(?:rewrite|refactor|overhaul)\s+(?:the\s+)?(?:whole|entire|everything|all)\b'
-      - '\b(?:don''?t|do\s+not)\s+(?:keep\s+it\s+)?(?:minimal|small|surgical)\b'
+      Ponytail (full): reuse repo helper > stdlib > installed deps > minimum complete code. Grep every caller, finish tests/fixtures, end with 1-2 lines on skips.
+    levels:           # session-scoped via `/ponytail lite|ultra|full`, `stop ponytail`, `normal mode` (off)
+      lite: >-
+        Ponytail (lite): reuse repo helpers and stdlib first; keep the diff small; note anything skipped.
+      ultra: >-
+        Ponytail (ultra): reuse repo helper, stdlib, installed deps; write only minimum complete code. Grep every caller, finish tests, report skips in 1 line.
 
   wsl_t3_repo_discipline:
     enabled: true
@@ -176,7 +179,6 @@ intents:
       - '\b(?:don''?t|do\s+not|no\s+need\s+to|not\s+need\s+to|never)\b[^.!?\n]{0,30}?\b(?:build|implement|add|create|make|develop|write)\b'
       - '\b(?:implement|build|execute|follow|carry\s+out)\s+(?:the|this|that|these|those)\s+(?:plan|steps|spec|list)\b'
     practices:
-      - surgical_scope
       - prove_it_works
 
   fix_bug:

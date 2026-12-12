@@ -40,14 +40,14 @@ def test_worst_case_injection_within_total_budget():
 def test_untrimmed_union_and_rendered_worst_case_within_cap():
     rules = prompt_shim.load_rules()
     cap = rules["max_injected_tokens"]
-    assert cap <= 250
+    assert cap <= 350
     for k, p in rules["practices"].items():
         assert tokens.count(p["instruction"]) <= PRACTICE_MAX, k
     for iid, intent in rules["intents"].items():
         if not intent["enabled"]:
             continue
         ps = [dict(rules["practices"][k], id=k) for k in intent["practices"] if rules["practices"][k]["enabled"]]
-        assert tokens.count(prompt_shim.render_injection([iid], ps, 10**6)) <= 250, iid
+        assert tokens.count(prompt_shim.render_injection([iid], ps, 10**6)) <= cap, iid
     every = [dict(p, id=k) for k, p in rules["practices"].items() if p.get("enabled", True)]
     rendered = prompt_shim.render_injection(list(rules["intents"]), every, cap)
     assert tokens.count(rendered) <= cap
@@ -102,17 +102,17 @@ def test_evaluate_active_practices_match_rendered_after_budget_packing():
     rules = copy.deepcopy(prompt_shim.load_rules())
     prompt = "Create a prompt for triaging GitHub issues"
     full = prompt_shim.evaluate(prompt, rules=rules, offline=True)
-    assert full["active_practices"] == ["delusional_amplifier", "lauren_tan_verification"]
+    assert full["active_practices"] == ["delusional_amplifier", "lauren_tan_verification", "ponytail_default"]
 
     # Budget that fits only the top-priority practice.
-    top_only = prompt_shim.render_injection(full["intents"], [rules["practices"]["lauren_tan_verification"] | {"id": "lauren_tan_verification"}], 10**6)
+    top_only = prompt_shim.render_injection(full["intents"], [rules["practices"]["ponytail_default"] | {"id": "ponytail_default"}], 10**6)
     rules["max_injected_tokens"] = tokens.count(top_only)
     tight = prompt_shim.evaluate(prompt, rules=rules, offline=True)
-    assert tight["active_practices"] == ["lauren_tan_verification"]
-    assert tight["budget_dropped_practices"] == ["delusional_amplifier"]
-    assert "Lauren Tan Verification" in tight["text"]
-    assert "Delusional Amplifier" not in tight["text"]
-    assert tight["active_titles"] == ["Lauren Tan Verification"]
+    assert tight["active_practices"] == ["ponytail_default"]  # highest priority (98) survives
+    assert tight["budget_dropped_practices"] == ["delusional_amplifier", "lauren_tan_verification"]
+    assert "Ponytail" in tight["text"]
+    assert "Delusional Amplifier" not in tight["text"] and "Lauren Tan" not in tight["text"]
+    assert tight["active_titles"] == ["Ponytail"]
     assert tight["tokens"] <= rules["max_injected_tokens"]
 
 
@@ -366,7 +366,11 @@ def test_cwd_practice_fires_only_in_wsl_t3_with_matching_intent():
     assert "wsl_t3_repo_discipline" not in prompt_shim.evaluate(
         text, rules=rules, offline=True, mode_override="off")["active_practices"]
     quiet = "lunch sounds nice tomorrow at noon"
+    # always_on ponytail is "something active", so the cwd practice attaches alongside it
     assert prompt_shim.evaluate(quiet, rules=rules, offline=True, mode_override="off",
+                                cwd="/home/user/dev/wsl_t3")["active_practices"] == ["ponytail_default", "wsl_t3_repo_discipline"]
+    # with ponytail off and no intent, nothing is active, so the cwd practice stays silent
+    assert prompt_shim.evaluate(quiet, rules=rules, offline=True, mode_override="off", ponytail_level="off",
                                 cwd="/home/user/dev/wsl_t3")["active_practices"] == []
 
 
@@ -415,3 +419,231 @@ def test_session_cooldown_refires_when_cwd_activates_practice(tmp_path, monkeypa
     rows = [r for r in _log_rows(tmp_path) if r["session_id"] == "s-cwd"]
     assert [r["source"] == "session_dedup" for r in rows] == [False, False]
     assert "WSL_T3 Repo Discipline" in res["hookSpecificOutput"]["additionalContext"]
+
+
+# ── Phase 1: always_on, session ponytail_level, skill_hints ──
+
+PLAIN = "what port does the dev server listen on"
+
+
+def _handle(prompt, sid, db, rules=None, cwd=None):
+    return prompt_shim.handle_host_payload(
+        "claude", _claude_payload(prompt, sid, cwd), rules=rules or prompt_shim.load_rules(), offline=True, session_db_path=db)
+
+
+def _ctx(out):
+    return (out.get("hookSpecificOutput") or {}).get("additionalContext", "")
+
+
+def test_always_on_fires_on_plain_prompt_without_intent():
+    rules = prompt_shim.load_rules()
+    assert rules["practices"]["ponytail_default"]["always_on"] is True
+    res = prompt_shim.evaluate(PLAIN, rules=rules, offline=True, mode_override="off")
+    assert res["intents"] == [] and res["matched"] and res["source"] == "always_on"
+    assert res["active_practices"] == ["ponytail_default"]
+    assert "Active practices: Ponytail" in res["text"] and "Matched intents" not in res["text"]
+    assert 0 < res["tokens"] <= rules["max_injected_tokens"]
+    assert "..." not in res["text"]
+
+
+def test_always_on_skips_trivial_and_opted_out_prompts():
+    rules = prompt_shim.load_rules()
+    assert not prompt_shim.evaluate("ok", rules=rules, offline=True)["matched"]
+    assert not prompt_shim.evaluate("thanks", rules=rules, offline=True)["matched"]
+    rules2 = copy.deepcopy(rules)
+    rules2["practices"]["ponytail_default"]["opt_out_re"] = [re.compile(r"no ponytail please", re.I)]
+    res = prompt_shim.evaluate("what port does it use, no ponytail please", rules=rules2, offline=True, mode_override="off")
+    assert "ponytail_default" not in res["active_practices"]
+
+
+def test_always_on_disabled_and_synthetic_always_on_practice():
+    rules = copy.deepcopy(prompt_shim.load_rules())
+    rules["practices"]["ponytail_default"]["enabled"] = False
+    res = prompt_shim.evaluate(PLAIN, rules=rules, offline=True, mode_override="off")
+    assert not res["matched"] and res["text"] == "" and res["active_practices"] == []
+    rules["practices"]["baseline_always"] = dict(rules["practices"]["prove_it_works"], id="baseline_always", always_on=True, priority=5)
+    res = prompt_shim.evaluate(PLAIN, rules=rules, offline=True, mode_override="off")
+    assert res["active_practices"] == ["baseline_always"]
+
+
+def test_always_on_load_rules_yaml_flag(tmp_path):
+    src = yaml.safe_load((ROOT / "harness" / "prompt_practices.yaml").read_text())
+    assert src["practices"]["ponytail_default"]["always_on"] is True
+    assert src["practices"]["ponytail_default"]["priority"] == 98
+    assert src["settings"]["max_injected_tokens"] == 350
+    assert "surgical_scope" not in src["practices"]
+    assert all("surgical_scope" not in i.get("practices", []) for i in src["intents"].values())
+    assert src["practices"]["delusional_amplifier"]["priority"] == 88
+
+
+@pytest.mark.parametrize("prompt,expected", [
+    ("/ponytail lite", "lite"), ("/Ponytail ULTRA please", "ultra"), ("/ponytail full", "full"),
+    ("/ponytail off", "off"), ("Stop Ponytail", "off"), ("back to NORMAL MODE", "off"),
+    ("/ponytail ultra then normal mode", "off"), ("normal mode then /ponytail lite", "lite"),
+    ("nothing here", None), ("ponytail is a hairstyle", None),
+    ("```\n/ponytail lite\n```\nwhat port", None),
+])
+def test_detect_ponytail_control(prompt, expected):
+    assert prompt_shim.detect_ponytail_control(prompt) == expected
+
+
+def test_ponytail_level_persists_and_toggles_per_session(tmp_path):
+    db = tmp_path / "s.sqlite3"
+    assert prompt_shim._session_ponytail("a", db_path=db) == "full"
+    assert prompt_shim._session_ponytail("a", "lite", db_path=db) == "lite"
+    assert prompt_shim._session_ponytail("a", db_path=db) == "lite"
+    assert prompt_shim._session_ponytail("b", db_path=db) == "full"  # sessions are isolated
+    for lvl in ("ultra", "off", "full"):
+        assert prompt_shim._session_ponytail("a", lvl, db_path=db) == lvl
+        assert prompt_shim._session_ponytail("a", db_path=db) == lvl
+    assert prompt_shim._session_ponytail("", "lite", db_path=db) == "lite"  # no session: nothing stored
+    assert prompt_shim._session_ponytail("", db_path=db) == "full"
+
+
+def test_ponytail_levels_through_host_payload(tmp_path):
+    db = tmp_path / "s.sqlite3"
+    rules = prompt_shim.load_rules()
+    pony = rules["practices"]["ponytail_default"]
+    full = _ctx(_handle(PLAIN, "s1", db))
+    assert pony["instruction"] in full and "Ponytail (full)" in full
+    lite = _ctx(_handle("/ponytail lite", "s1", db))
+    assert pony["levels"]["lite"] in lite and "(lite)" in lite
+    # The level persists for later prompts of the same session; the new level text re-fires despite dedup.
+    again = _ctx(_handle("another plain question about ports", "s1", db))
+    assert again == "" or "(lite)" in again
+    ultra = _ctx(_handle("/ponytail ultra", "s1", db))
+    assert pony["levels"]["ultra"] in ultra
+    assert tokens.count(pony["levels"]["lite"]) <= PRACTICE_MAX and tokens.count(pony["levels"]["ultra"]) <= PRACTICE_MAX
+    off = _handle("stop ponytail", "s1", db)
+    assert _ctx(off) == ""  # off + no intents -> nothing injected
+    assert _ctx(_handle("what port does the server use", "s1", db)) == ""
+    back = _ctx(_handle("/ponytail full", "s1", db))
+    assert pony["instruction"] in back
+    # Other sessions are unaffected by s1's level.
+    assert pony["instruction"] in _ctx(_handle(PLAIN, "s2", db))
+
+
+def test_ponytail_off_suppresses_ponytail_but_keeps_intent_practices(tmp_path):
+    db = tmp_path / "s.sqlite3"
+    out = _ctx(_handle("/ponytail off and create a plan for the migration", "s1", db))
+    assert "Ponytail" not in out and "Delusional Amplifier" in out
+    res = prompt_shim.evaluate("create a plan for the migration", rules=prompt_shim.load_rules(), offline=True,
+                               mode_override="off", ponytail_level="off")
+    assert "ponytail_default" not in res["active_practices"] and res["ponytail_level"] == "off"
+
+
+def test_ponytail_level_texts_reflected_in_evaluate():
+    rules = prompt_shim.load_rules()
+    seen = {}
+    for lvl in ("full", "lite", "ultra"):
+        res = prompt_shim.evaluate(PLAIN, rules=rules, offline=True, mode_override="off", ponytail_level=lvl)
+        assert res["ponytail_level"] == lvl and f"Ponytail ({lvl})" in res["text"]
+        seen[lvl] = res["text"]
+    assert len(set(seen.values())) == 3
+
+
+def test_ponytail_control_row_does_not_break_dedup(tmp_path):
+    db = tmp_path / "s.sqlite3"
+    plan = "create a plan for the migration"
+    first = _ctx(_handle("/ponytail lite", "s1", db))
+    assert first  # first injection of the session still fires after the control row was pre-created
+    assert _ctx(_handle(plan, "s1", db))  # intents changed -> re-fires
+    assert _ctx(_handle(plan, "s1", db)) == ""  # same key -> deduped
+    assert _ctx(_handle("/ponytail ultra", "s1", db))  # level change -> re-fires
+
+
+def test_session_table_migrates_legacy_db_and_upsert_preserves_level(tmp_path):
+    import sqlite3
+    db = tmp_path / "legacy.sqlite3"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE shim_sessions (session_id TEXT PRIMARY KEY, intents_json TEXT, turn_count INTEGER, "
+                 "last_inject_turn INTEGER, ts REAL)")
+    conn.execute("INSERT INTO shim_sessions VALUES ('old', '[\"create_plan\"]', 3, 1, 1.0)")
+    conn.commit(); conn.close()
+    assert prompt_shim._session_ponytail("old", db_path=db) == "full"  # migrated, default applied to old rows
+    cols = {r[1] for r in sqlite3.connect(db).execute("PRAGMA table_info(shim_sessions)")}
+    assert "ponytail_level" in cols
+    assert prompt_shim._session_ponytail("old", "ultra", db_path=db) == "ultra"
+    # Session dedup updates must not reset the stored level.
+    prompt_shim._session_should_inject("old", ["create_plan"], 25, db_path=db)
+    prompt_shim._session_should_inject("old", ["create_prompt"], 25, db_path=db)
+    assert prompt_shim._session_ponytail("old", db_path=db) == "ultra"
+    # Reopening an already-migrated DB is a no-op.
+    prompt_shim._session_open(db).close()
+
+
+def test_session_ponytail_fails_open_on_sqlite_error(tmp_path):
+    bad = tmp_path / "not-a-dir" / "x.sqlite3"
+    (tmp_path / "not-a-dir").write_text("file blocks the directory")
+    assert prompt_shim._session_ponytail("s", db_path=bad) == "full"
+    assert prompt_shim._session_ponytail("s", "lite", db_path=bad) == "lite"
+    out = _handle("/ponytail lite", "s", bad)
+    assert "Ponytail" in _ctx(out)
+
+
+def _hint_rules():
+    rules = copy.deepcopy(prompt_shim.load_rules())
+    rules["intents"]["create_plan"]["skill_hints"] = ["writing-plans", "brainstorming", "writing-plans"]
+    rules["intents"]["create_prompt"]["skill_hints"] = ["brainstorming", "prompt-craft"]
+    return rules
+
+
+def test_skill_hints_rendered_as_single_deduped_ordered_line():
+    rules = _hint_rules()
+    res = prompt_shim.evaluate("create a plan and write a prompt for the agent", rules=rules, offline=True, mode_override="off")
+    assert {"create_plan", "create_prompt"} <= set(res["intents"])
+    lines = [l for l in res["text"].splitlines() if l.startswith("Relevant skills:")]
+    assert len(lines) == 1
+    names = [n.strip() for n in lines[0].split(":", 1)[1].split(",")]
+    assert len(names) == len(set(names))
+    assert set(names) == {"writing-plans", "brainstorming", "prompt-craft"}
+    # Order follows the matched intents' order, first occurrence wins.
+    expected = prompt_shim.dedupe_hints(h for i in res["intents"] for h in rules["intents"][i].get("skill_hints", []))
+    assert names == expected
+    assert res["skill_hints"] == names
+    assert "..." not in res["text"] and "SKILL.md" not in res["text"]
+    assert res["tokens"] == tokens.count(res["text"]) <= rules["max_injected_tokens"]
+
+
+def test_skill_hints_count_toward_token_budget_and_need_practices():
+    rules = _hint_rules()
+    p = [dict(rules["practices"]["ponytail_default"], id="ponytail_default")]
+    bare = prompt_shim.render_injection(["create_plan"], p, 10**6)
+    hinted = prompt_shim.render_injection(["create_plan"], p, 10**6, skill_hints=["writing-plans", "brainstorming"])
+    assert "Relevant skills: writing-plans, brainstorming" in hinted.splitlines()
+    assert sum(l.startswith("Relevant skills") for l in hinted.splitlines()) == 1
+    assert tokens.count(hinted) > tokens.count(bare)
+    # Budget too small for practice + hints: the practice is dropped whole, never the hints line mid-way.
+    tight = prompt_shim.render_injection(["create_plan"], p, tokens.count(hinted) - 1, skill_hints=["writing-plans", "brainstorming"])
+    assert tight == "" or tokens.count(tight) <= tokens.count(hinted) - 1
+    assert "..." not in tight
+    # No practices -> no injection, hints alone never render.
+    assert prompt_shim.render_injection(["create_plan"], [], 10**6, skill_hints=["writing-plans"]) == ""
+    assert "Relevant skills" not in prompt_shim.render_injection(["create_plan"], p, 10**6, skill_hints=[])
+
+
+def test_skill_hints_absent_without_matching_intent_and_load_rules_validates(tmp_path):
+    rules = _hint_rules()
+    res = prompt_shim.evaluate(PLAIN, rules=rules, offline=True, mode_override="off")
+    assert res["skill_hints"] == [] and "Relevant skills" not in res["text"]
+    src = yaml.safe_load((ROOT / "harness" / "prompt_practices.yaml").read_text())
+    src["intents"]["create_plan"]["skill_hints"] = ["writing-plans", "writing-plans", " brainstorming "]
+    good = tmp_path / "good.yaml"
+    good.write_text(yaml.safe_dump(src))
+    assert prompt_shim.load_rules(good)["intents"]["create_plan"]["skill_hints"] == ["writing-plans", "brainstorming"]
+    src["intents"]["create_plan"]["skill_hints"] = "writing-plans"
+    bad = tmp_path / "bad.yaml"
+    bad.write_text(yaml.safe_dump(src))
+    with pytest.raises(ValueError):
+        prompt_shim.load_rules(bad)
+
+
+def test_no_ellipsis_in_any_rendered_output_across_levels_and_intents():
+    rules = _hint_rules()
+    for lvl in prompt_shim.PONYTAIL_LEVELS:
+        for iid in [None, *rules["intents"]]:
+            text = "plain question about ports" if iid is None else f"{iid} " + " ".join(
+                rules["intents"][iid].get("examples", [])[:1] or [iid])
+            res = prompt_shim.evaluate(text, rules=rules, offline=True, mode_override="off", ponytail_level=lvl,
+                                       cwd="/home/user/dev/wsl_t3")
+            assert "..." not in res["text"], (lvl, iid)
