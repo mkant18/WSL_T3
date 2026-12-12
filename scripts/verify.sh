@@ -335,6 +335,55 @@ import json, sys; d = json.load(sys.stdin); print('eval4:', d['display'], 'win_r
 assert d['verdict'] == 'DEGRADED' and d['win_regressed'], d"
 unset WSL_T3_TELEMETRY_CLAUDE_GLOB WSL_T3_TELEMETRY_CODEX_GLOB WSL_T3_TELEMETRY_EXCLUDE_GLOBS
 
+hr "3m. CONTEXT-MODE PILOT HOOK & LOCKFILE GATE (offline: no bundle, no network, no ~/.local/share)"
+uv run --quiet python - <<'PY'
+import json, os, re, subprocess
+from pathlib import Path
+from wsl_t3 import audit
+root = Path(".").resolve()
+PIN = "714a05e5e48a8fc6c13c787ecfe908f9f4a0bbd8"
+# lockfile: schema, pin, license
+lock = json.loads((root / "harness/plugins/context-mode.lock.json").read_text())
+assert lock.get("repo", "").startswith("https://github.com/"), "lock.repo"
+assert lock.get("commit") == PIN and lock.get("version") == "2.2.14" and lock.get("license") == "Elastic-2.0", lock
+assert re.fullmatch(r"[0-9a-f]{64}", lock.get("sha256sums_sha256", "")), "lock.sha256sums_sha256"
+bh = lock.get("bundle_hashes") or {}
+assert set(bh) == {"server.mjs", "hook.mjs", "cli.mjs", "run.mjs", "search.mjs"}, sorted(bh)
+assert all(re.fullmatch(r"[0-9a-f]{64}", v) for v in bh.values()), "lock.bundle_hashes"
+print("lockfile: schema ok, commit/version/license pinned")
+# wrapper: kill switch, out-of-scope silence, ctx_upgrade deny (none of these touch the bundle)
+wrapper = root / "scripts/context-mode-hook-wrapper.sh"
+assert wrapper.is_file(), "missing scripts/context-mode-hook-wrapper.sh"
+home = os.path.expanduser("~")
+def run(tool, cwd, extra=None):
+    env = {k: v for k, v in os.environ.items() if k != "CONTEXT_MODE_DISABLED"}
+    env.update(extra or {}); env["CLAUDE_PROJECT_DIR"] = cwd
+    payload = {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": {}, "cwd": cwd, "session_id": "gate-3i"}
+    r = subprocess.run(["bash", str(wrapper)], input=json.dumps(payload), capture_output=True, text=True, env=env, timeout=30)
+    return r.returncode, r.stdout.strip()
+def denied(out):
+    try:
+        j = json.loads(out)
+    except ValueError:
+        return False
+    return (j.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny" or j.get("permissionDecision") == "deny"
+rc, out = run("Bash", f"{home}/dev/quantify", {"CONTEXT_MODE_DISABLED": "1"}); assert rc == 0 and out == "", ("kill switch", rc, out)
+rc, out = run("Bash", f"{home}/dev/ai_ap_outcomes"); assert rc == 0 and out == "", ("outside scope", rc, out)
+rc, out = run("mcp__context-mode__ctx_upgrade", f"{home}/dev/quantify"); assert rc == 0 and denied(out), ("ctx_upgrade not denied", rc, out)
+rc, out = run("WebFetch", f"{home}/dev/quantify"); assert rc == 0 and not denied(out), ("WebFetch denied", rc, out)
+print("wrapper: kill switch silent, outside scope silent, ctx_upgrade denied, WebFetch not denied")
+# coexistence: existing hook artifacts pass the audit validator; web-fallback keeps its WebFetch matcher; the
+# pilot PreToolUse matcher (PLAN.md 2.3) must not capture WebFetch
+for f in ["harness/hooks/telemetry-sync.json", "harness/hooks/web-fallback.json"]:
+    audit._check_hook_artifact(json.loads((root / f).read_text()))
+wf = json.loads((root / "harness/hooks/web-fallback.json").read_text())
+assert any("WebFetch" in g["matcher"] for e in wf["hooks"].values() for g in e), "web-fallback WebFetch matcher"
+assert (root / "harness/hooks/web_fallback.py").is_file(), "web_fallback.py missing"
+pilot_pre = r"^(Bash|PowerShell|Read|Grep|Write|Edit|NotebookEdit|mcp__context-mode__ctx_.*)$"
+assert re.fullmatch(pilot_pre, "WebFetch") is None and re.fullmatch(pilot_pre, "mcp__context-mode__ctx_upgrade"), "pilot PreToolUse matcher"
+print("coexistence: hook artifacts valid, WebFetch owned by web-fallback, pilot matcher excludes it")
+PY
+
 hr "4. FOOTPRINT"
 find . -path ./.venv -prune -o -path ./.git -prune -o -path ./.pytest_cache -prune -o -name __pycache__ -prune -o -type f -print | sort
 echo "python LOC: $(cat src/wsl_t3/*.py | wc -l) src, $(cat tests/*.py | wc -l) tests"
