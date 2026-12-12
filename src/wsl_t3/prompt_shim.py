@@ -124,6 +124,24 @@ def dedupe_hints(hints: Any) -> list[str]:
     return out
 
 
+_SKILL_DIRS = (".agents/skills", ".claude/skills", ".codex/skills", ".pi/agent/skills", ".hermes/skills/productivity")
+
+
+def only_installed(hints: list[str]) -> list[str]:
+    """Drop hints naming skills that no host has installed. Fails open (keeps all) when no skill dir is readable."""
+    if os.environ.get("WSL_T3_SHIM_ALL_HINTS"):
+        return list(hints)
+    have: set[str] = set()
+    readable = False
+    for d in _SKILL_DIRS:
+        try:
+            have.update(p.name for p in (Path.home() / d).iterdir())
+            readable = True
+        except OSError:
+            continue
+    return [h for h in hints if h in have] if readable else list(hints)
+
+
 def _compile_list(patterns: list[str] | None, label: str) -> list[re.Pattern]:
     out = []
     for p in patterns or []:
@@ -763,7 +781,7 @@ def evaluate(
             pid for pid, p in rules["practices"].items()
             if p["enabled"] and any(rx.search(cwd) for rx in p.get("cwd_re", []))
         )
-    hints = dedupe_hints(h for iid in all_intents for h in rules["intents"][iid].get("skill_hints", []))
+    hints = only_installed(dedupe_hints(h for iid in all_intents for h in rules["intents"][iid].get("skill_hints", [])))
 
     active, suppressed = filter_opt_outs(text, cand_pids, rules)
     active = [practice_for_level(p, level) for p in active]

@@ -866,6 +866,35 @@ def test_ponytail_opt_out_does_not_fire_on_plain_mentions():
     assert "ponytail_default" in res["active_practices"]
 
 
+def test_skill_hints_drop_uninstalled_skills(tmp_path, monkeypatch):
+    """Hints naming skills that are not installed would send the agent after names it cannot invoke."""
+    monkeypatch.delenv("WSL_T3_SHIM_ALL_HINTS", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".agents/skills/brainstorming").mkdir(parents=True)
+    (tmp_path / ".claude/skills/prompt-craft").mkdir(parents=True)
+    rules = _hint_rules()
+    res = prompt_shim.evaluate("create a plan and write a prompt for the agent", rules=rules, offline=True, mode_override="off")
+    assert res["skill_hints"] == ["brainstorming", "prompt-craft"]
+    assert "writing-plans" not in res["text"]
+
+
+def test_skill_hints_fail_open_when_no_skill_dirs(tmp_path, monkeypatch):
+    monkeypatch.delenv("WSL_T3_SHIM_ALL_HINTS", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))  # no skill dirs at all -> cannot tell, keep every hint
+    res = prompt_shim.evaluate("create a plan and write a prompt for the agent", rules=_hint_rules(), offline=True, mode_override="off")
+    assert set(res["skill_hints"]) == {"writing-plans", "brainstorming", "prompt-craft"}
+
+
+def test_skill_hints_count_hermes_productivity_skills_as_installed(tmp_path, monkeypatch):
+    # config.yaml lists ~/.hermes/skills/productivity as a skill host; a skill installed only there is installed.
+    monkeypatch.delenv("WSL_T3_SHIM_ALL_HINTS", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".agents/skills/brainstorming").mkdir(parents=True)
+    (tmp_path / ".hermes/skills/productivity/prompt-craft").mkdir(parents=True)
+    res = prompt_shim.evaluate("create a plan and write a prompt for the agent", rules=_hint_rules(), offline=True, mode_override="off")
+    assert res["skill_hints"] == ["brainstorming", "prompt-craft"]
+
+
 def test_silent_gap_does_not_credit_other_host_for_same_prompt(tmp_path):
     # A turn logged by one host must not mark an identical prompt on a different host as delivered.
     import hashlib
