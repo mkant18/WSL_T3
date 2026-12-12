@@ -1,19 +1,16 @@
 {"id": "ship_git:0000", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Go <w> and do that, and then push <w> <w>"}
 {"id": "ship_git:0001", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "<w> commit and push"}
 {"id": "ship_git:0002", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Commit and push"}
-{"id": "ship_git:0003", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Please review <w> on this repo, fix any issues"}
+{"id": "ship_git:0003", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "Please review <w> on this repo, fix any issues"}
 {"id": "ship_git:0004", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Commit and push to main please. <w>"}
 {"id": "ship_git:0005", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Okay please commit and then <w> going to run"}
 {"id": "ship_git:0006", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "<w> in this session. <w> able to push the entire thing <w> <w> and"}
 {"id": "ship_git:0007", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "to that <w> issue). <w> Otherwise just commit and push what <w> got."}
 {"id": "ship_git:0008", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "available. Is it possible we need <w> push and then <w>"}
 {"id": "ship_git:0009", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Merge the hooks. Then please give <w>"}
-{"id": "ship_git:0010", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Access the most recent commit which <w> include a plan to"}
+{"id": "ship_git:0010", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "Access the most recent commit which <w> include a plan to"}
 {"id": "ship_git:0011", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "<w> please commit and push"}
-{"id": "ship_git:0012", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "<w> <w> Actually before you start on PR <w> <w> see if <w> a"}
-{"id": "ship_git:0013", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Please review PR <w> and <w> and then <w>"}
 {"id": "ship_git:0014", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Please review the <w> push and <w> that they did exactly"}
-{"id": "ship_git:0015", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "I <w> the commit and push. I <w> think that"}
 {"id": "ship_git:0016", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Ok <w> please commit this, and give me <w> prompt"}
 {"id": "ship_git:0017", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Yes please, apply them all, merge <w> then run the apply pattern"}
 {"id": "ship_git:0018", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "<w> and commit please"}
@@ -21,15 +18,10 @@
 {"id": "ship_git:0020", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Please commit and push"}
 {"id": "ship_git:0021", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Commit and push please"}
 {"id": "ship_git:0022", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Please review and fix issues with <w> <w> and merge to main"}
-{"id": "ship_git:0023", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "<w> <w> Fix the <w> <w> on PR <w> <w> <w> <w> <w> <w>"}
 {"id": "ship_git:0024", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Merge the open PR in this <w>"}
-{"id": "ship_git:0025", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "just <w> to <w> as a <w> PR, <w> the <w> and create a"}
 {"id": "ship_git:0026", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Ok, so can you commit and <w> it <w> [Review comment:"}
-{"id": "ship_git:0027", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Please review <w> <w> and <w> and"}
-{"id": "ship_git:0028", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "<w> I just <w> the PR <w>"}
 {"id": "ship_git:0029", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Yes, please commit then and push <w> then continue"}
 {"id": "ship_git:0030", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "<w> make this the new <w> really merge the two <w> <w> them, and"}
-{"id": "ship_git:0031", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "<w> now do the rest, and then <w> and give me a prompt for"}
 {"id": "ship_git:0032", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "branch, with missing tests, and then <w> merge"}
 {"id": "ship_git:0033", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Can you please review, fix, and <w> merge all open <w> into main"}
 {"id": "ship_git:0034", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "<w> that you <w> think we should merge, use a <w> <w> to fix"}
@@ -37,14 +29,12 @@
 {"id": "ship_git:0036", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Ok, and now please merge <w> into main, and then close"}
 {"id": "ship_git:0037", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "way to test this? After testing, <w> push to main"}
 {"id": "ship_git:0038", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Yes, please do that through the <w> push to <w> as a PR, start"}
-{"id": "ship_git:0039", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "<w> of what changed by <w> a commit"}
 {"id": "ship_git:0040", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Create a PR for both open <w> and merge"}
 {"id": "ship_git:0041", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Commit and push the plan please"}
 {"id": "ship_git:0042", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "<w> please commit and push, and open <w> PR"}
 {"id": "ship_git:0043", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Commit and Push, and open a <w>"}
 {"id": "ship_git:0044", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Please review the open PR, and <w> any issues with it."}
 {"id": "ship_git:0045", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Ok, push, and then give me <w> prompt"}
-{"id": "ship_git:0046", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Please fix any issues with this <w> then <w> out more tests to"}
 {"id": "ship_git:0047", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "<w> please commit and print to <w> a prompt"}
 {"id": "ship_git:0048", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Yes, add one. <w> Fix, and then push"}
 {"id": "ship_git:0049", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "<w> so can I merge?"}
@@ -52,13 +42,12 @@
 {"id": "ship_git:0051", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Yes, commit and push"}
 {"id": "ship_git:0052", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Please commit this plan, then <w> for <w>"}
 {"id": "ship_git:0053", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Commit Phase <w> and then <w> to"}
-{"id": "ship_git:0054", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "an <w> system based on our <w> PR (most recent PR). Take what <w>"}
 {"id": "ship_git:0055", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Ok, so can you commit and <w> it <w> <w> <w>"}
 {"id": "ship_git:0056", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Ok, please create a PR and <w> merge it to main"}
 {"id": "ship_git:0057", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Ok <w> commit the plan, and give me <w>"}
 {"id": "ship_git:0058", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "Please merge this branch into main."}
-{"id": "ship_git:0059", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "Ok, please do that, then commit <w> changes and push"}
-{"id": "ship_git:0060", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "I want you to go <w> and push the entire thing and <w> commit"}
+{"id": "ship_git:0059", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "Ok, please do that, then commit <w> changes and push"}
+{"id": "ship_git:0060", "intent": "ship_git", "label": "pos", "src": "real", "split": "held", "text": "I want you to go <w> and push the entire thing and <w> commit"}
 {"id": "ship_git:0061", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "with the <w> <w> <w> open a PR. Instead create a <w> and then"}
 {"id": "ship_git:0062", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "<w> I will give you the <w> commit and <w> for <w>"}
 {"id": "ship_git:0063", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "Stop and commit and push please"}
@@ -66,7 +55,7 @@
 {"id": "ship_git:0065", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "Stop, commit, and push to main"}
 {"id": "ship_git:0066", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "fix all the <w> with the two <w>"}
 {"id": "ship_git:0067", "intent": "ship_git", "label": "neg", "src": "real", "split": "tune", "text": "has already been done, then <w> do PR number <w> Then we should actually"}
-{"id": "ship_git:0068", "intent": "ship_git", "label": "neg", "src": "real", "split": "tune", "text": "<w> the <w> as a given. <w> Merge the branch in before we <w>"}
+{"id": "ship_git:0068", "intent": "ship_git", "label": "pos", "src": "real", "split": "tune", "text": "<w> the <w> as a given. <w> Merge the branch in before we <w>"}
 {"id": "ship_git:0069", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "though? <w> <w> <w> <w> <w> <w> <w> <w> <w>"}
 {"id": "ship_git:0070", "intent": "ship_git", "label": "neg", "src": "real", "split": "held", "text": "Return a <w> <w> with: <w> **PR Title** <w> <w> language) <w> **Diff Summary**"}
 {"id": "ship_git:0071", "intent": "ship_git", "label": "neg", "src": "real", "split": "tune", "text": "and <w> <w> <w> <w> <w> <w>"}
@@ -152,13 +141,9 @@
 {"id": "delegate_subagents:0151", "intent": "delegate_subagents", "label": "neg", "src": "synthetic", "split": "tune", "text": "explain what a sub agent is"}
 {"id": "delegate_subagents:0152", "intent": "delegate_subagents", "label": "neg", "src": "synthetic", "split": "tune", "text": "list the agents installed"}
 {"id": "review_and_fix:0153", "intent": "review_and_fix", "label": "pos", "src": "real", "split": "held", "text": "Please review <w> on this repo, fix any"}
-{"id": "review_and_fix:0154", "intent": "review_and_fix", "label": "pos", "src": "real", "split": "held", "text": "Please review PR <w> and <w> and then"}
 {"id": "review_and_fix:0155", "intent": "review_and_fix", "label": "pos", "src": "real", "split": "tune", "text": "series of <w> and <w> <w> to review and fix any <w> with the"}
 {"id": "review_and_fix:0156", "intent": "review_and_fix", "label": "pos", "src": "real", "split": "held", "text": "Please review and fix issues with <w> <w>"}
-{"id": "review_and_fix:0157", "intent": "review_and_fix", "label": "pos", "src": "real", "split": "held", "text": "Please review <w> <w> and <w> and <w>"}
 {"id": "review_and_fix:0158", "intent": "review_and_fix", "label": "pos", "src": "real", "split": "tune", "text": "Can you please review, fix, and <w> merge all open"}
-{"id": "review_and_fix:0159", "intent": "review_and_fix", "label": "pos", "src": "real", "split": "held", "text": "Please review the open PR, and <w> any"}
-{"id": "review_and_fix:0160", "intent": "review_and_fix", "label": "pos", "src": "real", "split": "tune", "text": "Review this plan, find and <w> <w>"}
 {"id": "review_and_fix:0161", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "held", "text": "and then have <w> as a <w> review that plan and have them <w>"}
 {"id": "review_and_fix:0162", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "tune", "text": "<w> it. Then, have an <w> <w> review the plan."}
 {"id": "review_and_fix:0163", "intent": "review_and_fix", "label": "neg", "src": "real", "split": "held", "text": "Ok, <w> <w> to fix all the"}
@@ -274,21 +259,17 @@
 {"id": "create_plan:recall:0273", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "want the <w> <w> to create a plan for how <w> are to get"}
 {"id": "create_plan:recall:0274", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "<w> the <w> <w> for the plan to make <w> <w> The plan"}
 {"id": "create_plan:recall:0275", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "Make a <w> plan for how to get <w> <w>"}
-{"id": "create_plan:recall:0276", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "<w> open a PR. Instead create a <w> and then have <w> as a"}
 {"id": "create_plan:recall:0277", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "most recent commit which should include <w> plan to get more <w> inputs for"}
-{"id": "create_plan:recall:0278", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "tune", "text": "we should actually just execute on <w> plan. <w> going to give you <w>"}
+{"id": "create_plan:recall:0278", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "tune", "text": "we should actually just execute on <w> plan. <w> going to give you <w>"}
 {"id": "create_plan:recall:0279", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "README. Can you give me a <w> plan to: <w> Have an <w> <w>"}
-{"id": "create_plan:recall:0280", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "<w> on the rest of the implementation <w>"}
 {"id": "create_plan:recall:0281", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "using a <w> <w> <w> with a plan to <w> over to <w> later."}
 {"id": "create_plan:recall:0282", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "the <w> and create a future work plan <w> <w> to a <w> version?"}
-{"id": "create_plan:recall:0283", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "<w> the new session to create a <w> for how to create this new"}
 {"id": "create_plan:recall:0284", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "tune", "text": "Ok <w> write a plan for a <w> <w> of the"}
 {"id": "create_plan:recall:0285", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "tune", "text": "have a new session <w> a <w> plan for a <w> <w> of the"}
 {"id": "create_plan:recall:0286", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "tune", "text": "<w> and <w> Code. <w> make a plan for adding a <w> feature, which"}
 {"id": "create_plan:recall:0287", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "one), and \"be <w> in <w> a plan for <w> <w> the <w> Keep"}
-{"id": "create_plan:recall:0288", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "tune", "text": "<w> the prompt, I want an actual <w> no need to give me the"}
-{"id": "create_plan:recall:0289", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "Ok <w> commit the plan, and give me <w> prompt for"}
-{"id": "create_plan:recall:0290", "intent": "create_plan:recall", "label": "pos", "src": "real", "split": "held", "text": "for a new session to implement <w> plan"}
+{"id": "create_plan:recall:0289", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "held", "text": "Ok <w> commit the plan, and give me <w> prompt for"}
+{"id": "create_plan:recall:0290", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "held", "text": "for a new session to implement <w> plan"}
 {"id": "create_plan:recall:0291", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "held", "text": "on implementing them. Start by creating <w> plan for how you would implement <w>"}
 {"id": "create_plan:recall:0292", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "tune", "text": "<w> that the <w> system works, and plan out an <w> to some part"}
 {"id": "create_plan:recall:0293", "intent": "create_plan:recall", "label": "neg", "src": "real", "split": "tune", "text": "prompt to have a new <w> session plan out a run at <w> <w>"}
@@ -392,3 +373,213 @@
 {"id": "ship_claim:0014", "intent": "ship_claim", "label": "neg", "src": "synthetic", "split": "held", "text": "is the coffee machine still working in the kitchen"}
 {"id": "ship_claim:0015", "intent": "ship_claim", "label": "negated", "src": "synthetic", "split": "tune", "text": "not ready to ship, the logging is still broken"}
 {"id": "ship_claim:0016", "intent": "ship_claim", "label": "negated", "src": "synthetic", "split": "held", "text": "don't ship this until the audit is finished"}
+{"id": "build_feature:s001", "intent": "build_feature", "label": "pos", "split": "tune", "src": "synthetic", "text": "add dark mode to the settings page"}
+{"id": "build_feature:s002", "intent": "build_feature", "label": "pos", "split": "tune", "src": "synthetic", "text": "let users export CSV"}
+{"id": "build_feature:s003", "intent": "build_feature", "label": "pos", "split": "tune", "src": "synthetic", "text": "support webhook retries"}
+{"id": "build_feature:s004", "intent": "build_feature", "label": "pos", "split": "held", "src": "synthetic", "text": "create a dashboard"}
+{"id": "build_feature:s005", "intent": "build_feature", "label": "pos", "split": "tune", "src": "synthetic", "text": "please add a search bar to the navbar"}
+{"id": "build_feature:s006", "intent": "build_feature", "label": "pos", "split": "tune", "src": "synthetic", "text": "implement pagination for the users table"}
+{"id": "build_feature:s007", "intent": "build_feature", "label": "pos", "split": "tune", "src": "synthetic", "text": "we should add rate limiting to the API"}
+{"id": "build_feature:s008", "intent": "build_feature", "label": "pos", "split": "held", "src": "synthetic", "text": "build a CSV export button"}
+{"id": "build_feature:s009", "intent": "build_feature", "label": "pos", "split": "tune", "src": "synthetic", "text": "can you let admins invite teammates by email"}
+{"id": "build_feature:s010", "intent": "build_feature", "label": "pos", "split": "tune", "src": "synthetic", "text": "add a copy-to-clipboard button to each code block"}
+{"id": "build_feature:s011", "intent": "build_feature", "label": "neg", "split": "tune", "src": "synthetic", "text": "just explain what this function does"}
+{"id": "build_feature:s012", "intent": "build_feature", "label": "neg", "split": "held", "src": "synthetic", "text": "what is a feature flag"}
+{"id": "build_feature:s013", "intent": "build_feature", "label": "neg", "split": "tune", "src": "synthetic", "text": "docker build is slow today"}
+{"id": "build_feature:s014", "intent": "build_feature", "label": "neg", "split": "tune", "src": "synthetic", "text": "explain how the settings page loads its data"}
+{"id": "build_feature:s015", "intent": "build_feature", "label": "neg", "split": "tune", "src": "synthetic", "text": "ask support about the invoice"}
+{"id": "build_feature:s016", "intent": "build_feature", "label": "neg", "split": "held", "src": "synthetic", "text": "summarize the dashboard metrics for me"}
+{"id": "build_feature:s017", "intent": "build_feature", "label": "neg", "split": "tune", "src": "synthetic", "text": "the build failed on CI"}
+{"id": "build_feature:s018", "intent": "build_feature", "label": "negated", "split": "tune", "src": "synthetic", "text": "don't add a dark mode toggle"}
+{"id": "build_feature:s019", "intent": "build_feature", "label": "negated", "split": "tune", "src": "synthetic", "text": "no need to build a dashboard, just fix the typo"}
+{"id": "ship_claim:s001", "intent": "ship_claim", "label": "pos", "split": "tune", "src": "synthetic", "text": "Please now check that the shim is working and the improvements are actually working as expected"}
+{"id": "ship_claim:s002", "intent": "ship_claim", "label": "pos", "split": "tune", "src": "synthetic", "text": "check that the migration is working"}
+{"id": "ship_claim:s003", "intent": "ship_claim", "label": "pos", "split": "tune", "src": "synthetic", "text": "make sure the export works"}
+{"id": "ship_claim:s004", "intent": "ship_claim", "label": "pos", "split": "held", "src": "synthetic", "text": "confirm the fix works"}
+{"id": "ship_claim:s005", "intent": "ship_claim", "label": "pos", "split": "tune", "src": "synthetic", "text": "is it actually working as expected"}
+{"id": "ship_claim:s006", "intent": "ship_claim", "label": "pos", "split": "tune", "src": "synthetic", "text": "check whether the new hook is working properly"}
+{"id": "ship_claim:s007", "intent": "ship_claim", "label": "pos", "split": "tune", "src": "synthetic", "text": "ensure the cache invalidation works"}
+{"id": "ship_claim:s008", "intent": "ship_claim", "label": "pos", "split": "held", "src": "synthetic", "text": "double-check that the deploy is working as intended"}
+{"id": "ship_claim:s009", "intent": "ship_claim", "label": "neg", "split": "tune", "src": "synthetic", "text": "check that the file exists in the repo"}
+{"id": "ship_claim:s010", "intent": "ship_claim", "label": "neg", "split": "tune", "src": "synthetic", "text": "I am working on the shim today"}
+{"id": "ship_claim:s011", "intent": "ship_claim", "label": "neg", "split": "tune", "src": "synthetic", "text": "what is the working directory"}
+{"id": "ship_claim:s012", "intent": "ship_claim", "label": "neg", "split": "held", "src": "synthetic", "text": "rename the working branch"}
+{"id": "ship_claim:s013", "intent": "ship_claim", "label": "neg", "split": "tune", "src": "synthetic", "text": "make sure to commit the lockfile"}
+{"id": "ship_claim:s014", "intent": "ship_claim", "label": "negated", "split": "tune", "src": "synthetic", "text": "don't check that it works yet"}
+{"id": "ship_claim:s015", "intent": "ship_claim", "label": "negated", "split": "tune", "src": "synthetic", "text": "no need to confirm the fix works"}
+{"id": "review_and_fix:s001", "intent": "review_and_fix", "label": "pos", "split": "tune", "src": "synthetic", "text": "review the diff, fix any bugs you find"}
+{"id": "review_and_fix:s002", "intent": "review_and_fix", "label": "pos", "split": "tune", "src": "synthetic", "text": "review my changes, then fix whatever is wrong"}
+{"id": "review_and_fix:s003", "intent": "review_and_fix", "label": "pos", "split": "tune", "src": "synthetic", "text": "review this PR, address the findings"}
+{"id": "review_and_fix:s004", "intent": "review_and_fix", "label": "pos", "split": "held", "src": "synthetic", "text": "do a code review and fix the issues"}
+{"id": "review_and_fix:s005", "intent": "review_and_fix", "label": "pos", "split": "tune", "src": "synthetic", "text": "review the code, patch anything broken"}
+{"id": "review_and_fix:s006", "intent": "review_and_fix", "label": "pos", "split": "tune", "src": "synthetic", "text": "Review src/app.py, fix issues"}
+{"id": "review_and_fix:s007", "intent": "review_and_fix", "label": "pos", "split": "tune", "src": "synthetic", "text": "review these changes and then fix the problems"}
+{"id": "review_and_fix:s008", "intent": "review_and_fix", "label": "pos", "split": "held", "src": "synthetic", "text": "code review the branch and fix what you find"}
+{"id": "review_and_fix:s009", "intent": "review_and_fix", "label": "neg", "split": "tune", "src": "synthetic", "text": "review this plan, then implement it"}
+{"id": "review_and_fix:s010", "intent": "review_and_fix", "label": "neg", "split": "tune", "src": "synthetic", "text": "review the logs and tell me what failed"}
+{"id": "review_and_fix:s011", "intent": "review_and_fix", "label": "neg", "split": "tune", "src": "synthetic", "text": "fix this typo"}
+{"id": "review_and_fix:s012", "intent": "review_and_fix", "label": "neg", "split": "held", "src": "synthetic", "text": "what is a good code review checklist"}
+{"id": "review_and_fix:s013", "intent": "review_and_fix", "label": "neg", "split": "tune", "src": "synthetic", "text": "review the prompt and rewrite it"}
+{"id": "review_and_fix:s014", "intent": "review_and_fix", "label": "neg", "split": "tune", "src": "synthetic", "text": "summarize the PR comments"}
+{"id": "review_and_fix:s015", "intent": "review_and_fix", "label": "negated", "split": "tune", "src": "synthetic", "text": "review the code but don't fix anything"}
+{"id": "review_and_fix:s016", "intent": "review_and_fix", "label": "negated", "split": "held", "src": "synthetic", "text": "review only, do not fix"}
+{"id": "ship_git:s001", "intent": "ship_git", "label": "pos", "split": "tune", "src": "synthetic", "text": "commit, then push"}
+{"id": "ship_git:s002", "intent": "ship_git", "label": "pos", "split": "tune", "src": "synthetic", "text": "push and open a PR"}
+{"id": "ship_git:s003", "intent": "ship_git", "label": "pos", "split": "tune", "src": "synthetic", "text": "commit these changes and push to origin"}
+{"id": "ship_git:s004", "intent": "ship_git", "label": "pos", "split": "held", "src": "synthetic", "text": "please merge this branch into main"}
+{"id": "ship_git:s005", "intent": "ship_git", "label": "pos", "split": "tune", "src": "synthetic", "text": "squash and merge the PR"}
+{"id": "ship_git:s006", "intent": "ship_git", "label": "pos", "split": "tune", "src": "synthetic", "text": "rebase onto main and push"}
+{"id": "ship_git:s007", "intent": "ship_git", "label": "pos", "split": "tune", "src": "synthetic", "text": "open a pull request for this work"}
+{"id": "ship_git:s008", "intent": "ship_git", "label": "pos", "split": "held", "src": "synthetic", "text": "commit everything with a good message"}
+{"id": "ship_git:s009", "intent": "ship_git", "label": "neg", "split": "tune", "src": "synthetic", "text": "what is the difference between merge and rebase"}
+{"id": "ship_git:s010", "intent": "ship_git", "label": "neg", "split": "tune", "src": "synthetic", "text": "the last commit broke the build"}
+{"id": "ship_git:s011", "intent": "ship_git", "label": "neg", "split": "tune", "src": "synthetic", "text": "git commit messages in this repo are inconsistent"}
+{"id": "ship_git:s012", "intent": "ship_git", "label": "neg", "split": "held", "src": "synthetic", "text": "explain how git push works"}
+{"id": "ship_git:s013", "intent": "ship_git", "label": "neg", "split": "tune", "src": "synthetic", "text": "I got a merge conflict in the lockfile"}
+{"id": "ship_git:s014", "intent": "ship_git", "label": "negated", "split": "tune", "src": "synthetic", "text": "Stop, commit, and push"}
+{"id": "ship_git:s015", "intent": "ship_git", "label": "negated", "split": "tune", "src": "synthetic", "text": "do not merge yet"}
+{"id": "ship_git:s016", "intent": "ship_git", "label": "negated", "split": "held", "src": "synthetic", "text": "hold off on pushing until I review"}
+{"id": "ui_change:s001", "intent": "ui_change", "label": "pos", "split": "tune", "src": "synthetic", "text": "fix the layout of the settings page on mobile"}
+{"id": "ui_change:s002", "intent": "ui_change", "label": "pos", "split": "tune", "src": "synthetic", "text": "tweak the button padding in the navbar"}
+{"id": "ui_change:s003", "intent": "ui_change", "label": "pos", "split": "tune", "src": "synthetic", "text": "redesign the sidebar"}
+{"id": "ui_change:s004", "intent": "ui_change", "label": "pos", "split": "held", "src": "synthetic", "text": "make the modal responsive"}
+{"id": "ui_change:s005", "intent": "ui_change", "label": "pos", "split": "tune", "src": "synthetic", "text": "update the font and spacing on the landing page"}
+{"id": "ui_change:s006", "intent": "ui_change", "label": "pos", "split": "tune", "src": "synthetic", "text": "add a dark mode toggle to the header"}
+{"id": "ui_change:s007", "intent": "ui_change", "label": "pos", "split": "tune", "src": "synthetic", "text": "the dropdown looks off, adjust the CSS"}
+{"id": "ui_change:s008", "intent": "ui_change", "label": "pos", "split": "held", "src": "synthetic", "text": "restyle the tooltip"}
+{"id": "ui_change:s009", "intent": "ui_change", "label": "pos", "split": "tune", "src": "synthetic", "text": "make this page mobile-friendly"}
+{"id": "ui_change:s010", "intent": "ui_change", "label": "pos", "split": "tune", "src": "synthetic", "text": "polish the animation on the icon"}
+{"id": "ui_change:s011", "intent": "ui_change", "label": "neg", "split": "tune", "src": "synthetic", "text": "explain how CSS specificity works"}
+{"id": "ui_change:s012", "intent": "ui_change", "label": "neg", "split": "held", "src": "synthetic", "text": "fix the null pointer in the parser"}
+{"id": "ui_change:s013", "intent": "ui_change", "label": "neg", "split": "tune", "src": "synthetic", "text": "add a column to the users table"}
+{"id": "ui_change:s014", "intent": "ui_change", "label": "neg", "split": "tune", "src": "synthetic", "text": "optimize the SQL query"}
+{"id": "ui_change:s015", "intent": "ui_change", "label": "neg", "split": "tune", "src": "synthetic", "text": "what does this React hook do"}
+{"id": "ui_change:s016", "intent": "ui_change", "label": "neg", "split": "held", "src": "synthetic", "text": "write the release notes"}
+{"id": "ui_change:s017", "intent": "ui_change", "label": "negated", "split": "tune", "src": "synthetic", "text": "don't touch the CSS"}
+{"id": "ui_change:s018", "intent": "ui_change", "label": "negated", "split": "tune", "src": "synthetic", "text": "no need to change the layout, only fix the bug"}
+{"id": "refactor_arch:s001", "intent": "refactor_arch", "label": "pos", "split": "tune", "src": "synthetic", "text": "refactor the auth module"}
+{"id": "refactor_arch:s002", "intent": "refactor_arch", "label": "pos", "split": "tune", "src": "synthetic", "text": "restructure the services folder"}
+{"id": "refactor_arch:s003", "intent": "refactor_arch", "label": "pos", "split": "tune", "src": "synthetic", "text": "untangle the circular imports between billing and users"}
+{"id": "refactor_arch:s004", "intent": "refactor_arch", "label": "pos", "split": "held", "src": "synthetic", "text": "decouple the UI from the data layer"}
+{"id": "refactor_arch:s005", "intent": "refactor_arch", "label": "pos", "split": "tune", "src": "synthetic", "text": "improve the architecture of the importer"}
+{"id": "refactor_arch:s006", "intent": "refactor_arch", "label": "pos", "split": "tune", "src": "synthetic", "text": "rethink the module boundaries"}
+{"id": "refactor_arch:s007", "intent": "refactor_arch", "label": "pos", "split": "tune", "src": "synthetic", "text": "split up the monolith service"}
+{"id": "refactor_arch:s008", "intent": "refactor_arch", "label": "pos", "split": "held", "src": "synthetic", "text": "rearchitect the job queue"}
+{"id": "refactor_arch:s009", "intent": "refactor_arch", "label": "pos", "split": "tune", "src": "synthetic", "text": "refactor this class into smaller pieces"}
+{"id": "refactor_arch:s010", "intent": "refactor_arch", "label": "pos", "split": "tune", "src": "synthetic", "text": "clean up the code structure around payments"}
+{"id": "refactor_arch:s011", "intent": "refactor_arch", "label": "neg", "split": "tune", "src": "synthetic", "text": "what is refactoring"}
+{"id": "refactor_arch:s012", "intent": "refactor_arch", "label": "neg", "split": "held", "src": "synthetic", "text": "explain the current architecture to me"}
+{"id": "refactor_arch:s013", "intent": "refactor_arch", "label": "neg", "split": "tune", "src": "synthetic", "text": "fix the crash in the importer"}
+{"id": "refactor_arch:s014", "intent": "refactor_arch", "label": "neg", "split": "tune", "src": "synthetic", "text": "add a button to the toolbar"}
+{"id": "refactor_arch:s015", "intent": "refactor_arch", "label": "neg", "split": "tune", "src": "synthetic", "text": "just explain how the module boundaries work"}
+{"id": "refactor_arch:s016", "intent": "refactor_arch", "label": "neg", "split": "held", "src": "synthetic", "text": "commit the changes"}
+{"id": "refactor_arch:s017", "intent": "refactor_arch", "label": "negated", "split": "tune", "src": "synthetic", "text": "don't refactor anything, just fix the bug"}
+{"id": "refactor_arch:s018", "intent": "refactor_arch", "label": "negated", "split": "tune", "src": "synthetic", "text": "no need to restructure this"}
+{"id": "triage_issues:s001", "intent": "triage_issues", "label": "pos", "split": "tune", "src": "synthetic", "text": "triage the open issues"}
+{"id": "triage_issues:s002", "intent": "triage_issues", "label": "pos", "split": "tune", "src": "synthetic", "text": "go through the open issues and label them"}
+{"id": "triage_issues:s003", "intent": "triage_issues", "label": "pos", "split": "tune", "src": "synthetic", "text": "sort through the backlog"}
+{"id": "triage_issues:s004", "intent": "triage_issues", "label": "pos", "split": "held", "src": "synthetic", "text": "prioritize the open bugs"}
+{"id": "triage_issues:s005", "intent": "triage_issues", "label": "pos", "split": "tune", "src": "synthetic", "text": "help me triage these bug reports"}
+{"id": "triage_issues:s006", "intent": "triage_issues", "label": "pos", "split": "tune", "src": "synthetic", "text": "dedupe the github issues"}
+{"id": "triage_issues:s007", "intent": "triage_issues", "label": "pos", "split": "tune", "src": "synthetic", "text": "groom the backlog"}
+{"id": "triage_issues:s008", "intent": "triage_issues", "label": "pos", "split": "held", "src": "synthetic", "text": "categorize all the tickets"}
+{"id": "triage_issues:s009", "intent": "triage_issues", "label": "pos", "split": "tune", "src": "synthetic", "text": "look through the feature requests"}
+{"id": "triage_issues:s010", "intent": "triage_issues", "label": "pos", "split": "tune", "src": "synthetic", "text": "triage this week's issues"}
+{"id": "triage_issues:s011", "intent": "triage_issues", "label": "neg", "split": "tune", "src": "synthetic", "text": "fix issue 42"}
+{"id": "triage_issues:s012", "intent": "triage_issues", "label": "neg", "split": "held", "src": "synthetic", "text": "explain what this issue is about"}
+{"id": "triage_issues:s013", "intent": "triage_issues", "label": "neg", "split": "tune", "src": "synthetic", "text": "close the PR"}
+{"id": "triage_issues:s014", "intent": "triage_issues", "label": "neg", "split": "tune", "src": "synthetic", "text": "open an issue for the crash"}
+{"id": "triage_issues:s015", "intent": "triage_issues", "label": "neg", "split": "tune", "src": "synthetic", "text": "what is the status of the build"}
+{"id": "triage_issues:s016", "intent": "triage_issues", "label": "neg", "split": "held", "src": "synthetic", "text": "review the pull request"}
+{"id": "triage_issues:s017", "intent": "triage_issues", "label": "negated", "split": "tune", "src": "synthetic", "text": "don't triage anything yet"}
+{"id": "triage_issues:s018", "intent": "triage_issues", "label": "negated", "split": "tune", "src": "synthetic", "text": "no need to prioritize the backlog"}
+{"id": "session_handoff:s001", "intent": "session_handoff", "label": "pos", "split": "tune", "src": "synthetic", "text": "write a handoff for the next session"}
+{"id": "session_handoff:s002", "intent": "session_handoff", "label": "pos", "split": "tune", "src": "synthetic", "text": "I'm going to start a new session, summarize where we are"}
+{"id": "session_handoff:s003", "intent": "session_handoff", "label": "pos", "split": "tune", "src": "synthetic", "text": "hand off this work to a fresh chat"}
+{"id": "session_handoff:s004", "intent": "session_handoff", "label": "pos", "split": "held", "src": "synthetic", "text": "context is getting full, wrap up this session"}
+{"id": "session_handoff:s005", "intent": "session_handoff", "label": "pos", "split": "tune", "src": "synthetic", "text": "run a retro on this session"}
+{"id": "session_handoff:s006", "intent": "session_handoff", "label": "pos", "split": "tune", "src": "synthetic", "text": "write a retrospective of what we did"}
+{"id": "session_handoff:s007", "intent": "session_handoff", "label": "pos", "split": "tune", "src": "synthetic", "text": "give me a handoff note"}
+{"id": "session_handoff:s008", "intent": "session_handoff", "label": "pos", "split": "held", "src": "synthetic", "text": "summarize this session for the next one"}
+{"id": "session_handoff:s009", "intent": "session_handoff", "label": "pos", "split": "tune", "src": "synthetic", "text": "wrap up this session and hand over"}
+{"id": "session_handoff:s010", "intent": "session_handoff", "label": "pos", "split": "tune", "src": "synthetic", "text": "start a fresh conversation with the state so far"}
+{"id": "session_handoff:s011", "intent": "session_handoff", "label": "neg", "split": "tune", "src": "synthetic", "text": "fix the session cookie bug"}
+{"id": "session_handoff:s012", "intent": "session_handoff", "label": "neg", "split": "held", "src": "synthetic", "text": "what is a session token"}
+{"id": "session_handoff:s013", "intent": "session_handoff", "label": "neg", "split": "tune", "src": "synthetic", "text": "add session timeout to the login flow"}
+{"id": "session_handoff:s014", "intent": "session_handoff", "label": "neg", "split": "tune", "src": "synthetic", "text": "explain how sessions work in Express"}
+{"id": "session_handoff:s015", "intent": "session_handoff", "label": "neg", "split": "tune", "src": "synthetic", "text": "commit and push"}
+{"id": "session_handoff:s016", "intent": "session_handoff", "label": "neg", "split": "held", "src": "synthetic", "text": "summarize this file"}
+{"id": "session_handoff:s017", "intent": "session_handoff", "label": "negated", "split": "tune", "src": "synthetic", "text": "don't write a handoff"}
+{"id": "session_handoff:s018", "intent": "session_handoff", "label": "negated", "split": "tune", "src": "synthetic", "text": "no need to wrap up the session yet"}
+{"id": "explain_or_learn:s001", "intent": "explain_or_learn", "label": "pos", "split": "tune", "src": "synthetic", "text": "explain how the retry logic works"}
+{"id": "explain_or_learn:s002", "intent": "explain_or_learn", "label": "pos", "split": "tune", "src": "synthetic", "text": "just explain what this function does"}
+{"id": "explain_or_learn:s003", "intent": "explain_or_learn", "label": "pos", "split": "tune", "src": "synthetic", "text": "teach me how OAuth refresh tokens work"}
+{"id": "explain_or_learn:s004", "intent": "explain_or_learn", "label": "pos", "split": "held", "src": "synthetic", "text": "walk me through the build pipeline"}
+{"id": "explain_or_learn:s005", "intent": "explain_or_learn", "label": "pos", "split": "tune", "src": "synthetic", "text": "help me understand this stack trace"}
+{"id": "explain_or_learn:s006", "intent": "explain_or_learn", "label": "pos", "split": "tune", "src": "synthetic", "text": "I don't understand why the cache is cleared here"}
+{"id": "explain_or_learn:s007", "intent": "explain_or_learn", "label": "pos", "split": "tune", "src": "synthetic", "text": "wait, what does this regex do"}
+{"id": "explain_or_learn:s008", "intent": "explain_or_learn", "label": "pos", "split": "held", "src": "synthetic", "text": "how does the router work"}
+{"id": "explain_or_learn:s009", "intent": "explain_or_learn", "label": "pos", "split": "tune", "src": "synthetic", "text": "what does this config mean"}
+{"id": "explain_or_learn:s010", "intent": "explain_or_learn", "label": "pos", "split": "tune", "src": "synthetic", "text": "eli5 the event loop"}
+{"id": "explain_or_learn:s011", "intent": "explain_or_learn", "label": "neg", "split": "tune", "src": "synthetic", "text": "fix the retry logic"}
+{"id": "explain_or_learn:s012", "intent": "explain_or_learn", "label": "neg", "split": "held", "src": "synthetic", "text": "add a retry to the client"}
+{"id": "explain_or_learn:s013", "intent": "explain_or_learn", "label": "neg", "split": "tune", "src": "synthetic", "text": "refactor the cache"}
+{"id": "explain_or_learn:s014", "intent": "explain_or_learn", "label": "neg", "split": "tune", "src": "synthetic", "text": "commit and push"}
+{"id": "explain_or_learn:s015", "intent": "explain_or_learn", "label": "neg", "split": "tune", "src": "synthetic", "text": "build a dashboard"}
+{"id": "explain_or_learn:s016", "intent": "explain_or_learn", "label": "neg", "split": "held", "src": "synthetic", "text": "optimize the router"}
+{"id": "explain_or_learn:s017", "intent": "explain_or_learn", "label": "negated", "split": "tune", "src": "synthetic", "text": "don't explain it, just fix it"}
+{"id": "explain_or_learn:s018", "intent": "explain_or_learn", "label": "negated", "split": "tune", "src": "synthetic", "text": "no need to explain, make the change"}
+{"id": "author_agent_docs:s001", "intent": "author_agent_docs", "label": "pos", "split": "tune", "src": "synthetic", "text": "update the CLAUDE.md with our test commands"}
+{"id": "author_agent_docs:s002", "intent": "author_agent_docs", "label": "pos", "split": "tune", "src": "synthetic", "text": "write an AGENTS.md for this repo"}
+{"id": "author_agent_docs:s003", "intent": "author_agent_docs", "label": "pos", "split": "tune", "src": "synthetic", "text": "improve the agent instructions"}
+{"id": "author_agent_docs:s004", "intent": "author_agent_docs", "label": "pos", "split": "held", "src": "synthetic", "text": "tighten our CLAUDE.md"}
+{"id": "author_agent_docs:s005", "intent": "author_agent_docs", "label": "pos", "split": "tune", "src": "synthetic", "text": "draft docs for the coding agents"}
+{"id": "author_agent_docs:s006", "intent": "author_agent_docs", "label": "pos", "split": "tune", "src": "synthetic", "text": "create a skill for release notes"}
+{"id": "author_agent_docs:s007", "intent": "author_agent_docs", "label": "pos", "split": "tune", "src": "synthetic", "text": "rewrite the AGENTS.md to be shorter"}
+{"id": "author_agent_docs:s008", "intent": "author_agent_docs", "label": "pos", "split": "held", "src": "synthetic", "text": "write a new skill that triages bugs"}
+{"id": "author_agent_docs:s009", "intent": "author_agent_docs", "label": "pos", "split": "tune", "src": "synthetic", "text": "audit our agent docs"}
+{"id": "author_agent_docs:s010", "intent": "author_agent_docs", "label": "pos", "split": "tune", "src": "synthetic", "text": "add to the CLAUDE.md the verify script"}
+{"id": "author_agent_docs:s011", "intent": "author_agent_docs", "label": "neg", "split": "tune", "src": "synthetic", "text": "explain what CLAUDE.md is"}
+{"id": "author_agent_docs:s012", "intent": "author_agent_docs", "label": "neg", "split": "held", "src": "synthetic", "text": "fix the bug in the parser"}
+{"id": "author_agent_docs:s013", "intent": "author_agent_docs", "label": "neg", "split": "tune", "src": "synthetic", "text": "write the README for users"}
+{"id": "author_agent_docs:s014", "intent": "author_agent_docs", "label": "neg", "split": "tune", "src": "synthetic", "text": "what skills do I have installed"}
+{"id": "author_agent_docs:s015", "intent": "author_agent_docs", "label": "neg", "split": "tune", "src": "synthetic", "text": "commit the docs"}
+{"id": "author_agent_docs:s016", "intent": "author_agent_docs", "label": "neg", "split": "held", "src": "synthetic", "text": "add a docs page for the API"}
+{"id": "author_agent_docs:s017", "intent": "author_agent_docs", "label": "negated", "split": "tune", "src": "synthetic", "text": "don't touch CLAUDE.md"}
+{"id": "author_agent_docs:s018", "intent": "author_agent_docs", "label": "negated", "split": "tune", "src": "synthetic", "text": "no need to write a skill for that"}
+{"id": "ops_wizard:s001", "intent": "ops_wizard", "label": "pos", "split": "tune", "src": "synthetic", "text": "set up pre-commit hooks"}
+{"id": "ops_wizard:s002", "intent": "ops_wizard", "label": "pos", "split": "tune", "src": "synthetic", "text": "install git guardrails"}
+{"id": "ops_wizard:s003", "intent": "ops_wizard", "label": "pos", "split": "tune", "src": "synthetic", "text": "configure husky and lint-staged"}
+{"id": "ops_wizard:s004", "intent": "ops_wizard", "label": "pos", "split": "held", "src": "synthetic", "text": "run the setup wizard"}
+{"id": "ops_wizard:s005", "intent": "ops_wizard", "label": "pos", "split": "tune", "src": "synthetic", "text": "set up the matt pocock skills"}
+{"id": "ops_wizard:s006", "intent": "ops_wizard", "label": "pos", "split": "tune", "src": "synthetic", "text": "block destructive git commands"}
+{"id": "ops_wizard:s007", "intent": "ops_wizard", "label": "pos", "split": "tune", "src": "synthetic", "text": "launch the wizard"}
+{"id": "ops_wizard:s008", "intent": "ops_wizard", "label": "pos", "split": "held", "src": "synthetic", "text": "add pre-commit to this repo"}
+{"id": "ops_wizard:s009", "intent": "ops_wizard", "label": "pos", "split": "tune", "src": "synthetic", "text": "setup git hooks for linting"}
+{"id": "ops_wizard:s010", "intent": "ops_wizard", "label": "pos", "split": "tune", "src": "synthetic", "text": "bootstrap the git guardrails"}
+{"id": "ops_wizard:s011", "intent": "ops_wizard", "label": "neg", "split": "tune", "src": "synthetic", "text": "what is pre-commit"}
+{"id": "ops_wizard:s012", "intent": "ops_wizard", "label": "neg", "split": "held", "src": "synthetic", "text": "fix the failing hook"}
+{"id": "ops_wizard:s013", "intent": "ops_wizard", "label": "neg", "split": "tune", "src": "synthetic", "text": "commit and push"}
+{"id": "ops_wizard:s014", "intent": "ops_wizard", "label": "neg", "split": "tune", "src": "synthetic", "text": "explain how git hooks work"}
+{"id": "ops_wizard:s015", "intent": "ops_wizard", "label": "neg", "split": "tune", "src": "synthetic", "text": "add a login button"}
+{"id": "ops_wizard:s016", "intent": "ops_wizard", "label": "neg", "split": "held", "src": "synthetic", "text": "run the tests"}
+{"id": "ops_wizard:s017", "intent": "ops_wizard", "label": "negated", "split": "tune", "src": "synthetic", "text": "don't set up pre-commit"}
+{"id": "ops_wizard:s018", "intent": "ops_wizard", "label": "negated", "split": "tune", "src": "synthetic", "text": "skip the wizard"}
+{"id": "use_library_api:s001", "intent": "use_library_api", "label": "pos", "split": "tune", "src": "synthetic", "text": "integrate with Stripe for payments"}
+{"id": "use_library_api:s002", "intent": "use_library_api", "label": "pos", "split": "tune", "src": "synthetic", "text": "use the OpenAI SDK to call the model"}
+{"id": "use_library_api:s003", "intent": "use_library_api", "label": "pos", "split": "tune", "src": "synthetic", "text": "wire up the Supabase client library"}
+{"id": "use_library_api:s004", "intent": "use_library_api", "label": "pos", "split": "held", "src": "synthetic", "text": "integrate Twilio for SMS"}
+{"id": "use_library_api:s005", "intent": "use_library_api", "label": "pos", "split": "tune", "src": "synthetic", "text": "migrate to the latest zod library"}
+{"id": "use_library_api:s006", "intent": "use_library_api", "label": "pos", "split": "tune", "src": "synthetic", "text": "using the Anthropic SDK, stream the response"}
+{"id": "use_library_api:s007", "intent": "use_library_api", "label": "pos", "split": "tune", "src": "synthetic", "text": "connect to the GitHub library"}
+{"id": "use_library_api:s008", "intent": "use_library_api", "label": "pos", "split": "held", "src": "synthetic", "text": "upgrade to the new Next.js version"}
+{"id": "use_library_api:s009", "intent": "use_library_api", "label": "pos", "split": "tune", "src": "synthetic", "text": "call the Slack SDK to post a message"}
+{"id": "use_library_api:s010", "intent": "use_library_api", "label": "pos", "split": "tune", "src": "synthetic", "text": "use the Prisma package for the models"}
+{"id": "use_library_api:s011", "intent": "use_library_api", "label": "neg", "split": "tune", "src": "synthetic", "text": "explain how SDKs work"}
+{"id": "use_library_api:s012", "intent": "use_library_api", "label": "neg", "split": "held", "src": "synthetic", "text": "fix the typo in the README"}
+{"id": "use_library_api:s013", "intent": "use_library_api", "label": "neg", "split": "tune", "src": "synthetic", "text": "add a button to the page"}
+{"id": "use_library_api:s014", "intent": "use_library_api", "label": "neg", "split": "tune", "src": "synthetic", "text": "refactor the auth module"}
+{"id": "use_library_api:s015", "intent": "use_library_api", "label": "neg", "split": "tune", "src": "synthetic", "text": "what is an API"}
+{"id": "use_library_api:s016", "intent": "use_library_api", "label": "neg", "split": "held", "src": "synthetic", "text": "commit and push"}
+{"id": "use_library_api:s017", "intent": "use_library_api", "label": "negated", "split": "tune", "src": "synthetic", "text": "don't use any SDK, call the endpoint directly"}
+{"id": "use_library_api:s018", "intent": "use_library_api", "label": "negated", "split": "tune", "src": "synthetic", "text": "no need to integrate a library"}

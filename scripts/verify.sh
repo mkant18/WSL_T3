@@ -388,12 +388,16 @@ hr "3n. PROMPT SHIM GATE (deterministic YAML + contradiction opt-out + token/lat
 $W shim test "Create a prompt for triaging PRs" --offline --json | python3 -c "
 import json, sys; d = json.load(sys.stdin)
 print('shim create_prompt:', d['source'], d['intents'], d['active_practices'], 'tokens=%d' % d['tokens'], 'ms=%s' % d['elapsed_ms'])
-assert d['matched'] and d['active_practices'] == ['delusional_amplifier', 'lauren_tan_verification'], d
-assert d['tokens'] <= 250, d"
+assert d['matched'] and d['active_practices'] == ['delusional_amplifier', 'lauren_tan_verification', 'ponytail_default'], d
+assert d['tokens'] <= 350, d"
 $W shim test "Design a prompt for PRs, don't make it delusional" --offline --json | python3 -c "
 import json, sys; d = json.load(sys.stdin)
 print('shim opt_out:', d['active_practices'], 'suppressed=', d['suppressed_practices'])
-assert d['active_practices'] == ['lauren_tan_verification'] and d['suppressed_practices'] == ['delusional_amplifier'], d"
+assert d['active_practices'] == ['lauren_tan_verification', 'ponytail_default'] and d['suppressed_practices'] == ['delusional_amplifier'], d"
+$W shim test "Please now check that the shim is working and the improvements are actually working as expected" --offline --json | python3 -c "
+import json, sys; d = json.load(sys.stdin)
+print('shim ship_claim:', d['source'], d['intents'], d['active_practices'], 'tokens=%d' % d['tokens'])
+assert d['matched'] and 'ship_claim' in d['intents'] and 'ponytail_default' in d['active_practices'] and d['tokens'] <= 350, d"
 H_SHIM="$SANDBOX/home_shim"; mkdir -p "$H_SHIM/.agents/skills" "$H_SHIM/.claude/skills" "$H_SHIM/.codex/skills" "$H_SHIM/.gemini/config" "$H_SHIM/.pi/agent/skills" "$H_SHIM/.hermes/skills/productivity"
 HOME="$H_SHIM" $W install --dry-run > "$WSL_T3_STATE_DIR/shim_install.log"
 grep -q "prompt-shim\.json.*settings\.json" "$WSL_T3_STATE_DIR/shim_install.log" || { echo "CLAUDE SHIM INSTALL PLAN FAIL"; exit 1; }

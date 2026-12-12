@@ -4,7 +4,7 @@
 version: 1
 
 settings:
-  max_injected_tokens: 250   # hard invariant: worst-case rendered injection <= 250
+  max_injected_tokens: 350   # hard invariant: worst-case rendered injection <= 350
   session_cooldown_turns: 25 # inject once per session; re-inject on intent-set change or after this many matched turns
   global_opt_out_patterns:
     - '\b(--no-shim|no-shim|skip\s+shim|disable\s+shim)\b'
@@ -19,11 +19,11 @@ settings:
 practices:
   delusional_amplifier:
     enabled: true
-    priority: 60
+    priority: 88   # 10x ambition/leverage on design; ponytail_default keeps execution to the minimum complete diff
     title: Delusional Amplifier
     instruction: >-
-      Name the timid axis (speed, tokens, simplicity, ergonomics,
-      reliability); re-aim 10x-100x, no bloat; lock 1-3 invariants.
+      Name the timid axis (speed, simplicity, reliability); re-aim 10x,
+      no bloat; lock 1-3 invariants.
     opt_out_patterns:
       - '\b(no|not|non[- ]?|don''?t|do\s+not|skip|without|avoid|drop)\s+(?:(?:want|need|make|making)\s+(?:it\s+|this\s+|the\s+prompt\s+)?(?:to\s+)?)?(?:be\s+)?delusional\b'
       - '\b(keep\s+it\s+simple|conservative|minimal\s+scope\s+only)\b'
@@ -42,11 +42,10 @@ practices:
   plan_invariants_and_gate:
     enabled: true
     priority: 90
-    title: Plan Invariants & Objective Gate
+    title: Plan Gate
     instruction: >-
-      Lock invariants, state blast radius and reversibility, and end with an
-      objective, runnable verification gate (command + expected output) proving
-      success without self-reporting.
+      Lock invariants, state blast radius and reversibility; end with a
+      runnable gate (command + expected output).
     opt_out_patterns:
       - '\b(no|skip|without|omit)\s+(verification\s+)?gate\b'
       - '\b(quick|rough)\s+sketch\s+only\b'
@@ -76,7 +75,7 @@ practices:
     priority: 95
     title: Repro First
     instruction: >-
-      Reproduce the failure and trace root cause before patching. Fix the source, not symptoms; never silence errors with empty catches or dummy defaults.
+      Build a deterministic red repro. List 3-5 falsifiable hypotheses; change one variable at a time. Fix root cause; never mask errors.
     opt_out_patterns:
       - '\b(skip|no|without|omit)\s+(?:the\s+)?(?:repro|reproduction|reproducing|reproduce)\b'
 
@@ -89,21 +88,82 @@ practices:
     opt_out_patterns:
       - '\b(skip|no|without|omit)\s+(?:the\s+)?(?:baseline|benchmarks?|benchmarking|measurements?)\b'
 
-  surgical_scope:
+  tests_not_gamed:
     enabled: true
-    priority: 70
-    title: Surgical Scope
+    priority: 94
+    title: Honest Tests
     instruction: >-
-      Match existing repo patterns and helpers before inventing new ones. Write minimum code needed; avoid speculative abstractions or unrequested edits.
+      Write the failing test first; confirm it fails for the right reason. Never weaken, skip, or special-case tests to pass.
     opt_out_patterns:
-      - '\b(?:rewrite|refactor|overhaul)\s+(?:the\s+)?(?:whole|entire|everything|all)\b'
-      - '\b(?:don''?t|do\s+not)\s+(?:keep\s+it\s+)?(?:minimal|small|surgical)\b'
+      - '\b(skip|no|without|omit)\s+(?:the\s+)?(?:tests?|tdd)\b'
+
+  grill_first:
+    enabled: true
+    priority: 86
+    title: Grill First
+    instruction: >-
+      If scope is ambiguous, ask up to 3 decisive questions with recommended defaults. Look up repo facts instead of asking; state assumptions.
+    opt_out_patterns:
+      - '\b(?:don''?t|do\s+not|no\s+need\s+to|stop|without)\s+(?:\w+\s+){0,2}?(?:ask\w*|question\w*|clarif\w*|grill\w*)\b'
+      - '\b(?:just\s+do\s+it|use\s+your\s+best\s+judg(?:e)?ment)\b'
+
+  docs_before_api:
+    enabled: true
+    priority: 92
+    title: Docs Before API
+    instruction: >-
+      Never use library/SDK APIs from memory. Fetch current docs (context7) and match the installed version.
+    opt_out_patterns:
+      - '\b(?:no|skip|without)\s+(?:the\s+)?(?:docs|context7|doc\s+lookup)\b'
+
+  fresh_context_review:
+    enabled: true
+    priority: 84
+    title: Fresh-Context Review
+    instruction: >-
+      Review in fresh-context sub-agents: one checks spec-match, another repo standards. Report findings separately.
+    opt_out_patterns:
+      - '\b(?:no|skip|without)\s+(?:the\s+)?(?:sub-?agents?|second\s+opinion)\b'
+
+  pr_evidence:
+    enabled: true
+    priority: 82
+    title: PR Evidence
+    instruction: >-
+      PR body: smallest visual summary, before/after verification evidence, and an explicit merge-danger call.
+    opt_out_patterns:
+      - '\b(?:no|skip|without|omit)\s+(?:the\s+)?(?:pr\s+)?(?:body|description|evidence|screenshots?)\b'
+
+  ui_real_browser:
+    enabled: true
+    priority: 83
+    title: Real Browser
+    instruction: >-
+      For UI changes, drive the real page: screenshot before/after, check console and network for errors.
+    opt_out_patterns:
+      - '\b(?:no|skip|without)\s+(?:the\s+)?(?:browser|screenshots?|visual\s+check)\b'
+
+  ponytail_default:
+    enabled: true
+    always_on: true   # fires on every non-trivial, non-opted-out prompt, even with no intent match
+    priority: 98
+    title: Ponytail
+    instruction: >-
+      Ponytail (full): reuse repo helper > stdlib > installed deps > minimum complete code. Grep every caller, finish tests/fixtures, end with 1-2 lines on skips.
+    opt_out_patterns:
+      - '\b(?:no|skip|without|drop)\s+ponytail\b'
+      - '\b(?:don''?t|do\s+not)\s+use\s+ponytail\b'
+    levels:           # session-scoped via `/ponytail lite|ultra|full`, `stop ponytail`, `normal mode` (off)
+      lite: >-
+        Ponytail (lite): reuse repo helpers and stdlib first; keep the diff small; note anything skipped.
+      ultra: >-
+        Ponytail (ultra): reuse repo helper, stdlib, installed deps; write only minimum complete code. Grep every caller, finish tests, report skips in 1 line.
 
   wsl_t3_repo_discipline:
     enabled: true
     priority: 80
     title: WSL_T3 Repo Discipline
-    instruction: "In wsl_t3: work on a feature branch (never main), keep runtime deps zero, and prove changes with bash scripts/verify.sh."
+    instruction: "In wsl_t3: feature branch only (never main), zero runtime deps, prove with bash scripts/verify.sh."
     cwd_patterns:
       - '(?:^|[\\\\/])wsl_t3(?:$|[\\\\/-])'
 
@@ -148,6 +208,8 @@ intents:
     practices:
       - delusional_amplifier
       - plan_invariants_and_gate
+      - grill_first
+    skill_hints: [grill-me, to-spec, to-tickets, wayfinder, to-questionnaire, grilling]
 
   use_skills:
     enabled: true
@@ -165,19 +227,28 @@ intents:
   build_feature:
     enabled: true
     description: >-
-      The user wants a new feature, endpoint, widget, page, or capability built or added. Not build-tool or build-error questions.
+      The user wants a new feature, endpoint, widget, page, or capability built or added, in formal or plain language. Not build-tool or build-error questions.
     match_patterns:
-      - '\b(?:build|implement|add|create|make|develop|write)\s+(?:(?:me|us|a|an|the|this|that|new|another|some)\s+)*(?:[\w<>''-]+\s+){0,2}?(?:feature|endpoint|widget|component|page|screen|button|flow|integration|command|api|route|hook|service|dashboard)s?\b'
+      - '\b(?:build|implement|add|create|make|develop|write)\s+(?:(?:me|us|a|an|the|this|that|new|another|some)\s+)*(?:[\w<>''-]+\s+){0,2}?(?:feature|endpoint|widget|component|page|screen|button|flow|integration|command|api|route|hook|service|dashboard|modal|form|table|chart|tab|menu|sidebar|report|webhook|plugin|theme|login|signup|cli)s?\b'
       - '\b(?:add|enable|introduce)\s+(?:(?:a|an|the)\s+)?(?:[\w-]+\s+){0,2}?(?:mode|support|option|toggle|setting)s?\b'
+      - '(?:^|[.!?;]\s*|\b(?:please|pls|now|then|also|and|can\s+you|could\s+you|would\s+you|let''?s|we\s+should|we\s+need\s+to|i\s+(?:want|need)\s+you\s+to|go\s+ahead\s+and)\s+)(?:add|implement|build|create|develop|introduce|enable)\s+(?:(?:an?|the|some|new|basic|simple)\s+)*(?:[\w/-]+\s+){0,3}?(?:to|for|in|into|on)\s+(?:the\s+|our\s+|my\s+|this\s+|a\s+)?(?:[\w-]+\s+){0,2}?(?:page|screen|app|site|ui|dashboard|menu|form|sidebar|view|settings|backend|frontend|cli|tool|service|module|api|endpoint|flow|project|repo|codebase|table|list|navbar|header|footer|toolbar|panel)\b'
+      - '(?:^|[.!?;]\s*|\b(?:please|pls|now|then|also|and|can\s+you|could\s+you|would\s+you|let''?s|we\s+should|we\s+need\s+to|i\s+(?:want|need)\s+you\s+to|go\s+ahead\s+and)\s+)(?:let|allow|enable)\s+(?:users?|people|customers?|admins?|members?|visitors?|clients?|devs?|developers)\s+(?:to\s+)?\w+'
+      - '(?:^|[.!?;]\s*|\b(?:please|pls|now|then|also|and|can\s+you|could\s+you|would\s+you|let''?s|we\s+should|we\s+need\s+to|i\s+(?:want|need)\s+you\s+to|go\s+ahead\s+and)\s+)(?:support|handle|add|enable)\s+(?:[\w-]+\s+){0,2}?(?:retries|retry|uploads?|exports?|imports?|pagination|caching|webhooks?|sso|oauth|i18n|localization|undo|redo|dark\s+mode|offline|batching|streaming|notifications?|search|sorting|filtering)\b'
+      - '\b(?:wire|hook)\s+up\s+(?:the\s+|a\s+|an\s+)?(?:[\w-]+\s+){0,2}?(?:login|sso|auth\w*|endpoint|button|form|page|api|webhook|flow)\b'
+      - '\b(?:(?:i|we)\s+(?:want|need)\s+users?\s+to|users?\s+(?:should|need\s+to|must)\s+be\s+able\s+to)\b'
     exclude_patterns:
       - '\b(?:run|rerun|re-run|fix|debug|investigate|check)\s+(?:the\s+|a\s+|this\s+|that\s+|my\s+)?build\b'
       - '\bbuild\s+(?:failed|fails|failing|failure|failures|error|errors|broke|broken|log|logs|output|step|steps|cache|time|times|status|script)\b'
       - '\b(?:docker|npm|yarn|pnpm|cargo|make|gradle|mvn|bazel|tsc|webpack|vite)\s+build\b'
-      - '\b(?:don''?t|do\s+not|no\s+need\s+to|not\s+need\s+to|never)\b[^.!?\n]{0,30}?\b(?:build|implement|add|create|make|develop|write)\b'
+      - '\b(?:don''?t|do\s+not|no\s+need\s+to|not\s+need\s+to|never)\b[^.!?\n]{0,30}?\b(?:build|implement|add|create|make|develop|write|let|allow|support)\b'
       - '\b(?:implement|build|execute|follow|carry\s+out)\s+(?:the|this|that|these|those)\s+(?:plan|steps|spec|list)\b'
+      - '\bjust\s+(?:explain|describe|summari[sz]e|walk\s+me|tell\s+me)\b'
+      - '^\s*(?:explain|describe|what|why|how\s+does)\b'
     practices:
-      - surgical_scope
+      - delusional_amplifier
+      - tests_not_gamed
       - prove_it_works
+    skill_hints: [grill-me, grill-with-docs, tdd, implement, implement-spec, prototype]
 
   fix_bug:
     enabled: true
@@ -196,7 +267,8 @@ intents:
       - '\bjust\s+(?:explain|describe|summari[sz]e|walk\s+me|tell\s+me)\b'
     practices:
       - repro_first
-      - prove_it_works
+      - tests_not_gamed
+    skill_hints: [diagnosing-bugs, tdd]
 
   optimize:
     enabled: true
@@ -219,7 +291,7 @@ intents:
   ship_claim:
     enabled: true
     description: >-
-      The user asks whether work is ready to ship, merge, or release, or wants it marked done or verified.
+      The user asks whether work is ready to ship, merge, or release, wants it checked as actually working, or wants it marked done or verified.
     match_patterns:
       - '\bready\s+(?:to|for)\s+(?:ship|shipping|merge|merging|release|releasing|deploy|deploying|prod|production|landing|land)\b'
       - '\b(?:can|could|should|may|shall)\s+(?:we|i|you)\s+(?:ship|merge|release|deploy|land)\b'
@@ -227,38 +299,185 @@ intents:
       - '\bmark\s+(?:this|it|that|these|the\s+\w+)\s+(?:as\s+)?(?:done|complete|completed|finished|fixed|resolved)\b'
       - '\bverify\s+(?:it|this|that)\s+(?:works?|passes|passing|is\s+fixed|is\s+done)\b'
       - '\bprove\s+(?:it|this|that)\s+(?:works?|passes|passing|is\s+fixed|is\s+done)\b'
+      - '\bcheck\s+(?:that|if|whether)\b[^.!?\n]{0,80}?\b(?:is|are|was|were|does|do)\s+(?:\w+\s+){0,2}?(?:working|works?|correct|fixed|done|passing)\b'
+      - '\b(?:actually|really|properly)\s+(?:working|works|fixed|passing|done)\b'
+      - '\bworking\s+as\s+(?:expected|intended|designed)\b'
+      - '\b(?:make\s+sure|ensure|confirm|double[- ]check)\b[^.!?\n]{0,60}?\b(?:works?|working|is\s+fixed|passes|passing)\b'
     exclude_patterns:
       - '\bnot\s+(?:yet\s+|quite\s+|really\s+)?(?:ready|done|good\s+to\s+go|finished|complete|passing|working)\b'
-      - '\b(?:don''?t|do\s+not|never|no\s+need\s+to|not\s+need\s+to|shouldn''?t|should\s+not)\s+(?:\w+\s+){0,2}?(?:ship|merge|release|deploy|mark|call)\b'
+      - '\b(?:don''?t|do\s+not|never|no\s+need\s+to|not\s+need\s+to|shouldn''?t|should\s+not)\s+(?:\w+\s+){0,2}?(?:ship|merge|release|deploy|mark|call|check|verify|confirm)\b'
+      - '\bjust\s+(?:explain|describe|summari[sz]e|walk\s+me|tell\s+me)\b'
     practices:
       - prove_it_works
 
   review_and_fix:
-    enabled: false
+    enabled: true
     description: >-
-      The user asks for a code review of changes and wants the findings fixed in the same pass. Shadow intent, dormant until corpus-gated.
+      The user asks for a code review of changes and wants the findings fixed in the same pass.
     match_patterns:
-      - '\breview\b[^.!?\n]{0,60}?\b(?:and|then)\s+(?:fix|fixes|patch|address|resolve|repair)\b'
+      - '\breview\b(?:[^.!?\n]|\.\w){0,80}?(?:,|;|&|\b(?:and|then|also)\b)\s*(?:(?:and|then|also|please)\s+)*(?:fix|fixes|patch|address|resolve|repair)\b'
       - '\breview\s+(?:and|&)\s+fix\b'
+      - '\b(?:look\s+over|go\s+over|go\s+through|audit)\b[^.!?\n]{0,60}?(?:,|;|\b(?:and|then)\b)\s*(?:(?:and|then|also|please)\s+)*(?:fix|patch|address|resolve|repair)\b'
       - '\bcode\s+review\b[^.!?\n]{0,60}?\b(?:fix|fixes|patch)\b'
-      - '\b(?:address|fix)\s+(?:the\s+|these\s+|all\s+|any\s+)?(?:review\s+)?(?:comments|feedback|findings|nits)\b'
+      - '\b(?:address|fix|resolve|apply)\s+(?:the\s+|these\s+|all\s+|any\s+)?(?:review\s+|pr\s+)?(?:comments|feedback|findings|nits)\b'
     exclude_patterns:
       - '\b(?:don''?t|do\s+not|no\s+need\s+to|not\s+need\s+to|never|without)\s+(?:\w+\s+){0,2}?(?:fix\w*|review\w*|change\w*|touch|patch\w*)\b'
       - '\bjust\s+(?:review|explain|summari[sz]e|critique)\b'
+      - '\b(?:review|fix)\b[^.!?\n]{0,40}?\b(?:plan|prompt|spec)\b'
     practices:
-      - repro_first
+      - fresh_context_review
       - prove_it_works
+    skill_hints: [code-review]
 
   ship_git:
-    enabled: false
+    enabled: true
     description: >-
-      The user asks to commit, push, merge, or open a pull request for the current work. Shadow intent, dormant until corpus-gated.
+      The user asks to commit, push, merge, or open a pull request for the current work.
     match_patterns:
-      - '\b(?:commit|push|merge|squash|rebase)\b'
+      - '\b(?:(?<!pre-)commit|push|merge|squash|rebase)\b'
       - '\bgit\s+(?:commit|push|merge|rebase|pull)\b'
       - '\b(?:open|create|make|raise|submit|file)\s+(?:a\s+|the\s+|an\s+|my\s+)?(?:pr|prs|pull\s+request|merge\s+request)\b'
     exclude_patterns:
       - '\b(?:don''?t|do\s+not|not\s+yet|no\s+need\s+to|not\s+need\s+to|never|hold\s+off\s+on|skip)\s+(?:\w+\s+){0,3}?(?:commit\w*|push\w*|merge\w*|rebase\w*|open|create|pr|ship)\b'
       - '\b(?:the|a|an|most\s+recent|last|latest|previous|old|first)\s+(?:commits?|pushes|merges?)\b'
+      - '^\s*(?:explain|what|why|how|when|which)\b'
+      - '^\s*(?:stop|wait|hold|halt|no|nope|nah)\b'
+      - '^\s*(?:tell\s+me|describe|can\s+you\s+explain|could\s+you\s+explain)\b'
+      - '\bmerge\s+conflicts?\b'
+      - '\b(?:commit|push)\s+(?:messages?|hooks?|history|log|conventions?|hash|sha)\s+(?:in|are|is|should|look|follow|format)\b'
+      - '\b(?:pr|pull\s+request|commit|push|merge)\W+(?:\w+\W+){0,2}?instead\b'
+      - '\b(?:give|send|show|share|tell)\s+(?:you|me|us)\s+(?:the\s+|a\s+)?(?:\S+\s+){0,2}?(?:commits?|pushes|merges?)\b'
+    practices:
+      - pr_evidence
+      - prove_it_works
+    skill_hints: [pr]
+
+  ui_change:
+    enabled: true
+    description: >-
+      The user wants a visible UI, layout, styling, or front-end behavior change.
+    match_patterns:
+      - '\b(?:fix|update|change|tweak|redesign|restyle|polish|adjust|improve|align|center|resize|style|move|design|mock\s*up)\b[^.!?\n]{0,40}?\b(?:ui|ux|css|layout|navbar|sidebar|modal|dropdown|tooltip|dark\s+mode|font|padding|margin|spacing|responsive|animation|icon|button|styling|stylesheet|theme|landing\s+page|web\s*page)\b'
+      - '\b(?:make|add|build)\s+(?:(?:it|this|that|the|a|an)\s+)?(?:[\w-]+\s+){0,2}?(?:dark\s+mode|responsive|mobile[- ]friendly|button|modal|dropdown|tooltip|navbar|landing\s+page)\b'
+    exclude_patterns:
+      - '\b(?:don''?t|do\s+not|no\s+need\s+to|not\s+need\s+to|never|without)\b[^.!?\n]{0,30}?\b(?:ui|ux|css|layout|style|styling|design|button|theme|dark\s+mode|toggle|modal|dropdown|navbar|sidebar|icon|font|animation|responsive)\b'
+      - '\bjust\s+(?:explain|describe|summari[sz]e|walk\s+me|tell\s+me)\b'
+      - '^\s*(?:explain|describe|what|why|how\s+does)\b'
+    practices:
+      - ui_real_browser
+    skill_hints: [prototype]
+
+  refactor_arch:
+    enabled: true
+    description: >-
+      The user wants a refactor, restructure, or architecture improvement of existing code.
+    match_patterns:
+      - '\brefactor\w*\b'
+      - '\b(?:restructure|re-?architect|decouple|untangle|modulari[sz]e)\b'
+      - '\b(?:improve|clean\s+up|rework|rethink|redesign)\s+(?:the\s+|our\s+|this\s+)?(?:codebase\s+)?(?:architecture|module\s+boundaries|abstractions?|domain\s+model|code\s+structure)\b'
+      - '\b(?:split|break)\s+(?:up\s+)?(?:this|the|that)\s+(?:monolith|module|class|service|god\s+object)\b'
+    exclude_patterns:
+      - '\b(?:don''?t|do\s+not|no\s+need\s+to|not\s+need\s+to|never|without|avoid)\b[^.!?\n]{0,30}?\b(?:refactor\w*|restructur\w*|rearchitect\w*|decoupl\w*)\b'
+      - '\bjust\s+(?:explain|describe|summari[sz]e|walk\s+me|tell\s+me)\b'
+      - '^\s*(?:explain|describe|what|why|how\s+does)\b'
     practices:
       - prove_it_works
+    skill_hints: [improve-codebase-architecture, codebase-design, domain-modeling]
+
+  triage_issues:
+    enabled: true
+    description: >-
+      The user wants issues, bugs, tickets, or the backlog triaged, sorted, labeled, or prioritized.
+    match_patterns:
+      - '\btriag(?:e|ing)\b'
+      - '\b(?:go|sort|work|look)\s+(?:through|at)\s+(?:the\s+|our\s+|all\s+(?:the\s+)?|these\s+|open\s+)*(?:github\s+)?(?:issues|bugs|tickets|backlog|bug\s+reports|feature\s+requests)\b'
+      - '\b(?:prioriti[sz]e|label|categori[sz]e|dedupe|de-dupe|groom)\s+(?:the\s+|our\s+|all\s+(?:the\s+)?|these\s+)*(?:open\s+)?(?:github\s+)?(?:issues|bugs|tickets|backlog)\b'
+    exclude_patterns:
+      - '\b(?:don''?t|do\s+not|no\s+need\s+to|not\s+need\s+to|never|skip|without)\b[^.!?\n]{0,30}?\b(?:triag\w*|prioriti[sz]\w*|label\w*|categori[sz]\w*|groom\w*)\b'
+      - '\b(?:write|create|draft|make|craft|word|generate)\b[^.!?\n]{0,20}\b(?:prompts?|instructions)\b'
+      - '\bjust\s+(?:explain|describe|summari[sz]e|walk\s+me|tell\s+me)\b'
+      - '^\s*(?:explain|describe|what|why|how\s+does)\b'
+    practices: []
+    skill_hints: [triage, research]
+
+  session_handoff:
+    enabled: true
+    description: >-
+      The user wants to hand off work, wrap up the session, start a fresh session, or write a retro.
+    match_patterns:
+      - '\bhand\s*-?\s*(?:off|over)\b'
+      - '\b(?:new|fresh|next|another)\s+(?:session|chat|conversation|thread)\b'
+      - '\b(?:summari[sz]e|wrap\s+up|close\s+out)\s+(?:this|the|our)\s+(?:session|conversation|chat)\b'
+      - '\b(?:write|do|run|give\s+me)\s+(?:a\s+|an\s+)?(?:retro|retrospective|post-?mortem)\b'
+      - '\b(?:context|session)\s+(?:is\s+)?(?:getting\s+)?(?:full|too\s+long|running\s+out)\b'
+    exclude_patterns:
+      - '\b(?:don''?t|do\s+not|no\s+need\s+(?:to|for)|not\s+need\s+to|never|without)\b[^.!?\n]{0,30}?\b(?:hand\s*-?\s*off|hand\s+over|retro\w*|summari[sz]\w*|wrap\w*|(?:new|fresh|next|another)\s+(?:session|chat|conversation|thread))\b'
+      - '\bjust\s+(?:explain|describe|summari[sz]e\s+the\s+code|walk\s+me|tell\s+me)\b'
+      - '^\s*(?:explain|describe|what|why|how\s+does)\b'
+    practices: []
+    skill_hints: [handoff, retro]
+
+  explain_or_learn:
+    enabled: true
+    description: >-
+      The user wants something explained or wants to learn or understand a concept or piece of code, not changed.
+    match_patterns:
+      - '^\s*(?:please\s+|pls\s+|can\s+you\s+|could\s+you\s+)?(?:explain|teach\s+me|walk\s+me\s+through|help\s+me\s+understand|eli5)\b'
+      - '\bjust\s+(?:explain|describe|walk\s+me\s+through|tell\s+me\s+(?:how|why|what))\b'
+      - '\bhow\s+does\s+(?:this|that|the|it)\b[^?.!\n]{0,60}?\bwork\b'
+      - '\bwhat\s+does\s+(?:this|that|the)\b[^?.!\n]{0,40}?\b(?:do|mean)\b'
+      - '\bi\s+(?:don''?t|do\s+not)\s+(?:understand|get)\b'
+      - '\bwait,?\s+what\b'
+    exclude_patterns:
+      - '\b(?:don''?t|do\s+not|no\s+need\s+to|not\s+need\s+to|never|without)\s+(?:\w+\s+){0,2}?(?:explain\w*|teach\w*|walk\s+me)\b'
+      - '\b(?:explain|describe)\b[^.!?\n]{0,40}?\b(?:then|and)\s+(?:fix|change|implement|add|commit|push|build)\b'
+    practices: []
+    skill_hints: [teach, wait-what, ask-matt]
+
+  author_agent_docs:
+    enabled: true
+    description: >-
+      The user wants agent-facing docs written or improved: CLAUDE.md, AGENTS.md, skill files, or agent instructions.
+    match_patterns:
+      - '\b(?:write|draft|update|improve|rewrite|create|author|tighten|clean\s+up|trim|audit|add\s+to)\s+(?:the\s+|our\s+|my\s+|a\s+|an\s+)?(?:[\w.-]+\s+){0,2}?(?:claude\.md|agents?\.md|gemini\.md|skill\.md|agent\s+docs?|agent\s+instructions?|\.cursorrules|cursor\s+rules|rules\s+file|memory\s+file)\b'
+      - '\b(?:docs?|documentation|instructions?|readme)\s+for\s+(?:the\s+|an?\s+)?(?:ai\s+|coding\s+)?agents?\b'
+      - '\b(?:write|create|author|draft)\s+(?:a\s+|an\s+|the\s+)?(?:new\s+)?(?:claude\s+code\s+)?skills?\b'
+    exclude_patterns:
+      - '\b(?:don''?t|do\s+not|no\s+need\s+to|not\s+need\s+to|never|without)\b[^.!?\n]{0,30}?\b(?:claude\.md|agents?\.md|skill\w*|agent\s+docs?)\b'
+      - '\bjust\s+(?:explain|describe|summari[sz]e|walk\s+me|tell\s+me)\b'
+      - '^\s*(?:explain|describe|what|why|how\s+does)\b'
+    practices: []
+    skill_hints: [writing-for-agents]
+
+  ops_wizard:
+    enabled: true
+    description: >-
+      The user wants dev tooling set up: pre-commit hooks, git guardrails, the Matt Pocock skills pack, or a setup wizard.
+    match_patterns:
+      - '\b(?:set\s*up|setup|install|configure|bootstrap|add|enable)\s+(?:the\s+|a\s+|an\s+|my\s+|our\s+)?(?:[\w.-]+\s+){0,2}?(?:pre-?commit|git\s+hooks?|husky|lint-?staged|git\s+guardrails?|guardrails|matt\s+pocock\s+skills|setup\s+wizard)\b'
+      - '\b(?:run|start|launch)\s+(?:the\s+)?(?:setup\s+)?wizard\b'
+      - '\b(?:block|prevent|stop)\s+(?:destructive|dangerous|force)\s+(?:git\s+)?(?:commands?|operations?|pushes|push)\b'
+      - '\bgit\s+guardrails?\b'
+    exclude_patterns:
+      - '\b(?:don''?t|do\s+not|no\s+need\s+to|not\s+need\s+to|never|without|skip)\b[^.!?\n]{0,30}?\b(?:pre-?commit|git\s+hooks?|husky|guardrails?|wizard)\b'
+      - '\bjust\s+(?:explain|describe|summari[sz]e|walk\s+me|tell\s+me)\b'
+      - '^\s*(?:explain|describe|what|why|how\s+does)\b'
+    practices: []
+    skill_hints: [wizard, setup-matt-pocock-skills, git-guardrails-claude-code, setup-pre-commit]
+
+  use_library_api:
+    enabled: true
+    description: >-
+      The user wants a third-party library, SDK, or external API used or integrated, where current docs matter.
+    match_patterns:
+      - '\b(?:use|call|integrate|wire\s+up|hook\s+up|connect\s+to|migrate\s+to|upgrade\s+to)\s+(?:the\s+|a\s+|an\s+|our\s+)?(?:[\w.-]+\s+){0,2}?(?:sdk|library|package|client\s+library)\b'
+      - '\b(?:with|using|via)\s+(?:the\s+)?[\w.-]+\s+(?:sdk|library|package)\b'
+      - '\bintegrate\s+(?:with\s+)?(?:the\s+)?(?:stripe|supabase|openai|anthropic|twilio|sendgrid|firebase|aws|gcp|azure|github|slack|prisma|drizzle|tailwind|zod|react|next\.?js)\b'
+      - '\b(?:latest|current|new)\s+(?:version\s+of\s+)?(?:the\s+)?[\w.-]+\s+(?:api|sdk|docs)\b'
+      - '\b(?:upgrade|migrate|update|bump)\s+(?:to|the)\s+(?:the\s+)?(?:latest|new|current|next)\s+(?:version\s+of\s+)?[\w.-]+'
+    exclude_patterns:
+      - '\b(?:don''?t|do\s+not|no\s+need\s+to|not\s+need\s+to|never|without)\b[^.!?\n]{0,30}?\b(?:sdk|library|package|api)\b'
+      - '\bjust\s+(?:explain|describe|summari[sz]e|walk\s+me|tell\s+me)\b'
+      - '^\s*(?:explain|describe|what|why|how\s+does)\b'
+    practices:
+      - docs_before_api

@@ -36,6 +36,8 @@ DEFAULT_JEV_ENDPOINT = "https://openrouter.ai/api/alpha/decisions"
 DEFAULT_JEV_MODEL = "~typesafe/jev-latest"
 MAX_PROMPT_CHARS = 2000
 L2_MAX_ROWS = 2000
+PONYTAIL_ID = "ponytail_default"
+PONYTAIL_LEVELS = ("full", "lite", "ultra", "off")
 
 _COST_LOCK = threading.Lock()
 _PROCESS_COST = {"usd": 0.0}
@@ -112,6 +114,16 @@ def extract_features(prompt: str, cwd: str | None = None) -> dict[str, Any]:
     }
 
 
+def dedupe_hints(hints: Any) -> list[str]:
+    """Ordered, de-duplicated, non-empty skill name hints."""
+    out: list[str] = []
+    for h in hints or []:
+        h = str(h).strip()
+        if h and h not in out:
+            out.append(h)
+    return out
+
+
 def _compile_list(patterns: list[str] | None, label: str) -> list[re.Pattern]:
     out = []
     for p in patterns or []:
@@ -144,6 +156,9 @@ def load_rules(path: Path | None = None) -> dict[str, Any]:
     for pid, spec in practices_raw.items():
         if not isinstance(spec, dict):
             raise ValueError(f"{p}: practice {pid!r} must be a mapping")
+        levels = spec.get("levels") or {}
+        if not isinstance(levels, dict) or any(str(k) not in PONYTAIL_LEVELS or not isinstance(v, str) for k, v in levels.items()):
+            raise ValueError(f"{p}: practice {pid!r} 'levels' must map {PONYTAIL_LEVELS} to instruction strings")
         practices[pid] = {
             "id": pid,
             "enabled": bool(spec.get("enabled", True)),
@@ -153,6 +168,8 @@ def load_rules(path: Path | None = None) -> dict[str, Any]:
             "opt_out_re": _compile_list(spec.get("opt_out_patterns"), f"practices.{pid}.opt_out_patterns"),
             "opt_out_patterns": list(spec.get("opt_out_patterns") or []),
             "cwd_re": _compile_list(spec.get("cwd_patterns"), f"practices.{pid}.cwd_patterns"),
+            "always_on": bool(spec.get("always_on", False)),
+            "levels": {str(k): " ".join(v.split()) for k, v in levels.items()},
         }
 
     intents: dict[str, dict[str, Any]] = {}
@@ -160,6 +177,9 @@ def load_rules(path: Path | None = None) -> dict[str, Any]:
         if not isinstance(spec, dict):
             raise ValueError(f"{p}: intent {iid!r} must be a mapping")
         pids = list(spec.get("practices") or [])
+        hints = spec.get("skill_hints") or []
+        if not isinstance(hints, list) or not all(isinstance(h, str) for h in hints):
+            raise ValueError(f"{p}: intent {iid!r} 'skill_hints' must be a list of strings")
         unknown = [pid for pid in pids if pid not in practices]
         if unknown:
             raise ValueError(f"{p}: intent {iid!r} references unknown practice(s): {unknown}")
@@ -172,12 +192,13 @@ def load_rules(path: Path | None = None) -> dict[str, Any]:
             "match_code": bool(spec.get("match_code", False)),
             "stack_trace_re": _compile_list(spec.get("stack_trace_patterns"), f"intents.{iid}.stack_trace_patterns"),
             "practices": pids,
+            "skill_hints": dedupe_hints(hints),
         }
 
     return {
         "path": str(p),
         "hash": hashlib.sha256(raw_text.encode("utf-8")).hexdigest()[:16],
-        "max_injected_tokens": int(settings.get("max_injected_tokens", 250)),
+        "max_injected_tokens": int(settings.get("max_injected_tokens", 350)),
         "session_cooldown_turns": int(settings.get("session_cooldown_turns", 25)),
         "global_opt_out_re": _compile_list(settings.get("global_opt_out_patterns"), "settings.global_opt_out_patterns"),
         "jev": {
@@ -493,9 +514,70 @@ def _session_open(db_path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA busy_timeout = 1000")
     conn.execute(
         "CREATE TABLE IF NOT EXISTS shim_sessions ("
-        "session_id TEXT PRIMARY KEY, intents_json TEXT, turn_count INTEGER, last_inject_turn INTEGER, ts REAL)"
+        "session_id TEXT PRIMARY KEY, intents_json TEXT, turn_count INTEGER, last_inject_turn INTEGER, ts REAL, "
+        "ponytail_level TEXT NOT NULL DEFAULT 'full')"
     )
+    # Existing state DBs predate ponytail_level: add the column in place, tolerating a concurrent migrator.
+    if "ponytail_level" not in {row[1] for row in conn.execute("PRAGMA table_info(shim_sessions)")}:
+        try:
+            conn.execute("ALTER TABLE shim_sessions ADD COLUMN ponytail_level TEXT NOT NULL DEFAULT 'full'")
+            conn.commit()
+        except sqlite3.OperationalError:
+            if "ponytail_level" not in {row[1] for row in conn.execute("PRAGMA table_info(shim_sessions)")}:
+                raise
     return conn
+
+
+# A control is a directive only when it opens a line/sentence (optionally after "please", "then", "back to", ...)
+# and, for the bare-word forms, stands alone (end of line/sentence or followed by please/then/...). Questions and
+# mentions inside other sentences ("How do I leave normal mode?") therefore never flip the session level.
+_PONYTAIL_DIRECTIVE_PREFIX = (
+    r"(?:^|[\n.!?;,:]\s*|\b(?:please|then|and|back\s+to|go\s+back\s+to|switch\s+to|return\s+to)\s+)"
+)
+_PONYTAIL_DIRECTIVE_TRAILER = r"(?=\s*(?:(?:please|now|again|thanks)\b|then\b|[.!,;]|$))"
+_PONYTAIL_CONTROL_RE = re.compile(
+    _PONYTAIL_DIRECTIVE_PREFIX
+    + r"(?:/ponytail\s+(?P<level>full|lite|ultra|off)\b"
+    + r"|(?P<stop>(?:stop\s+ponytail|normal\s+mode)\b)" + _PONYTAIL_DIRECTIVE_TRAILER + ")",
+    re.I | re.M,
+)
+
+
+def detect_ponytail_control(prompt: str) -> str | None:
+    """Inline session control in prose (fenced code ignored): `/ponytail full|lite|ultra|off`, `stop ponytail`,
+    `normal mode` (= off), case-insensitive. The last control in the prompt wins; None when there is none."""
+    level: str | None = None
+    for m in _PONYTAIL_CONTROL_RE.finditer(extract_features(prompt)["prose_text"]):
+        level = m.group("level").lower() if m.group("level") else "off"
+    return level
+
+
+def _session_ponytail(session_id: str, new_level: str | None = None, *, db_path: Path | None = None) -> str:
+    """Session-scoped ponytail level. Persists `new_level` when given, else reads the stored one (default `full`).
+    Fail-open: any SQLite error yields `new_level` or `full`."""
+    fallback = new_level if new_level in PONYTAIL_LEVELS else "full"
+    if not session_id:
+        return fallback
+    try:
+        conn = _session_open(Path(db_path) if db_path else cache_path())
+    except (sqlite3.Error, OSError):
+        return fallback
+    try:
+        with conn:
+            if new_level in PONYTAIL_LEVELS:
+                conn.execute(
+                    "INSERT INTO shim_sessions(session_id, intents_json, turn_count, last_inject_turn, ts, ponytail_level) "
+                    "VALUES (?, '[]', 0, 0, ?, ?) ON CONFLICT(session_id) DO UPDATE SET "
+                    "ponytail_level = excluded.ponytail_level, ts = excluded.ts",
+                    (session_id, time.time(), new_level),
+                )
+                return new_level
+            row = conn.execute("SELECT ponytail_level FROM shim_sessions WHERE session_id = ?", (session_id,)).fetchone()
+            return row[0] if row and row[0] in PONYTAIL_LEVELS else "full"
+    except sqlite3.Error:
+        return fallback
+    finally:
+        conn.close()
 
 
 def _session_should_inject(session_id: str, intents: list[str], cooldown_turns: int, *, db_path: Path | None = None) -> bool:
@@ -521,8 +603,9 @@ def _session_should_inject(session_id: str, intents: list[str], cooldown_turns: 
                 )
                 return False
             conn.execute(
-                "INSERT OR REPLACE INTO shim_sessions(session_id, intents_json, turn_count, last_inject_turn, ts) "
-                "VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO shim_sessions(session_id, intents_json, turn_count, last_inject_turn, ts) "
+                "VALUES (?, ?, ?, ?, ?) ON CONFLICT(session_id) DO UPDATE SET intents_json = excluded.intents_json, "
+                "turn_count = excluded.turn_count, last_inject_turn = excluded.last_inject_turn, ts = excluded.ts",
                 (session_id, json.dumps(wanted), turn, turn, now),
             )
             return True
@@ -553,40 +636,55 @@ def filter_opt_outs(prompt: str, practice_ids: list[str], rules: dict[str, Any])
     return active, suppressed
 
 
-def _render_block(intents: list[str], practices: list[dict[str, Any]]) -> str:
-    """Render the <prompt-best-practices> block for exactly these practices, in the given order."""
+def practice_for_level(practice: dict[str, Any], level: str) -> dict[str, Any]:
+    """`ponytail_default` with its level-specific instruction (when it declares `levels`); any other practice unchanged."""
+    variant = (practice.get("levels") or {}).get(level) if practice.get("id") == PONYTAIL_ID else None
+    return dict(practice, instruction=variant) if variant else practice
+
+
+def _render_block(intents: list[str], practices: list[dict[str, Any]], skill_hints: list[str] | tuple[str, ...] = ()) -> str:
+    """Render the <prompt-best-practices> block for exactly these practices, in the given order.
+
+    Skill hints (names only, never skill bodies) render as one compact `Relevant skills: ...` line after the practices."""
     titles = ", ".join(p["title"] for p in practices)
     header = (
         "<prompt-best-practices>\n"
-        f"Matched intents: {', '.join(intents)}.\n"
-        f"Auto-apply these defaults unless the user's prompt contradicts one (user intent always wins). "
+        + (f"Matched intents: {', '.join(intents)}.\n" if intents else "")
+        + f"Auto-apply these defaults unless the user's prompt contradicts one (user intent always wins). "
         f"Begin your reply with one concise line: `Active practices: {titles}`.\n"
     )
     footer = "</prompt-best-practices>"
     lines = [f"- {p['title']}: {p['instruction']}" for p in practices]
+    hints = dedupe_hints(skill_hints)
+    if hints:
+        lines.append(f"Relevant skills: {', '.join(hints)}")
     return header + "\n".join(lines) + "\n" + footer
 
 
-def pack_practices(intents: list[str], active_practices: list[dict[str, Any]], max_tokens: int) -> list[dict[str, Any]]:
+def pack_practices(
+    intents: list[str], active_practices: list[dict[str, Any]], max_tokens: int, skill_hints: list[str] | tuple[str, ...] = ()
+) -> list[dict[str, Any]]:
     """Priority-ordered whole-practice packing.
 
     Practices are tried in (-priority, original order) order; each is kept whole only if the rendered block still
-    fits max_tokens. A practice that does not fit is dropped entirely, never cut mid-sentence. Kept practices are
+    fits max_tokens (skill hints count toward the budget). A practice that does not fit is dropped entirely, never cut mid-sentence. Kept practices are
     returned in their original order so intent YAML ordering stays stable.
     """
     order = sorted(range(len(active_practices)), key=lambda i: -int(active_practices[i].get("priority", 50)))
     kept: set[int] = set()
     for idx in order:
         candidate = [p for i, p in enumerate(active_practices) if i in kept or i == idx]
-        if tokmod.count(_render_block(intents, candidate)) <= max_tokens:
+        if tokmod.count(_render_block(intents, candidate, skill_hints)) <= max_tokens:
             kept.add(idx)
     return [p for i, p in enumerate(active_practices) if i in kept]
 
 
-def render_injection(intents: list[str], active_practices: list[dict[str, Any]], max_tokens: int) -> str:
+def render_injection(
+    intents: list[str], active_practices: list[dict[str, Any]], max_tokens: int, skill_hints: list[str] | tuple[str, ...] = ()
+) -> str:
     """Render the concise <prompt-best-practices> block: whole practices only, priority-packed into max_tokens."""
-    chosen = pack_practices(intents, active_practices, max_tokens)
-    return _render_block(intents, chosen) if chosen else ""
+    chosen = pack_practices(intents, active_practices, max_tokens, skill_hints)
+    return _render_block(intents, chosen, skill_hints) if chosen else ""
 
 
 def evaluate(
@@ -597,8 +695,13 @@ def evaluate(
     mode_override: str | None = None,
     no_cache: bool = False,
     cwd: str | None = None,
+    ponytail_level: str | None = None,
 ) -> dict[str, Any]:
-    """Run the full Layer 0 -> Layer 1 -> Layer 2 -> Contradiction Filter -> Render pipeline."""
+    """Run the full Layer 0 -> Layer 1 -> Layer 2 -> Contradiction Filter -> Render pipeline.
+
+    `always_on` practices fire on every prompt that passes Layer 0, even with no intent match. `ponytail_level`
+    (full|lite|ultra|off, default full) picks the `ponytail_default` wording or suppresses it when off."""
+    level = ponytail_level if ponytail_level in PONYTAIL_LEVELS else "full"
     t0 = time.perf_counter()
     if rules is None:
         rules = load_rules()
@@ -627,15 +730,22 @@ def evaluate(
     l2_intents = [iid for iid in jev_res["intents"] if iid not in l1_intents]
     all_intents = l1_intents + l2_intents
 
-    if not all_intents:
+    always_on = [
+        pid for pid, p in rules["practices"].items()
+        if p["enabled"] and p.get("always_on") and not (pid == PONYTAIL_ID and level == "off")
+    ]
+    if not all_intents and not always_on:
         return {
             "matched": False,
             "intents": [],
             "l1_intents": [],
             "l2_intents": [],
             "active_practices": [],
+            "active_titles": [],
             "suppressed_practices": [],
             "budget_dropped_practices": [],
+            "skill_hints": [],
+            "ponytail_level": level,
             "text": "",
             "tokens": 0,
             "source": "none",
@@ -646,21 +756,26 @@ def evaluate(
     cand_pids: list[str] = []
     for iid in all_intents:
         cand_pids.extend(rules["intents"][iid]["practices"])
-    # cwd-scoped practices join only when an intent matched AND the working directory matches their cwd_patterns.
+    cand_pids.extend(always_on)
+    # cwd-scoped practices join whenever something else is active AND the working directory matches their cwd_patterns.
     if cwd:
         cand_pids.extend(
             pid for pid, p in rules["practices"].items()
             if p["enabled"] and any(rx.search(cwd) for rx in p.get("cwd_re", []))
         )
+    hints = dedupe_hints(h for iid in all_intents for h in rules["intents"][iid].get("skill_hints", []))
 
     active, suppressed = filter_opt_outs(text, cand_pids, rules)
-    packed = pack_practices(all_intents, active, rules["max_injected_tokens"])
-    rendered = _render_block(all_intents, packed) if packed else ""
+    active = [practice_for_level(p, level) for p in active]
+    packed = pack_practices(all_intents, active, rules["max_injected_tokens"], hints)
+    # Hints render whenever an intent matched, even with no practice packed, as long as the hint-only block fits.
+    hints_fit = bool(hints) and tokmod.count(_render_block(all_intents, [], hints)) <= rules["max_injected_tokens"]
+    rendered = _render_block(all_intents, packed, hints) if (packed or hints_fit) else ""
     kept = {p["id"] for p in packed}
     dropped = [p["id"] for p in active if p["id"] not in kept]
     source = (
         "yaml+jev" if (l1_intents and l2_intents)
-        else ("yaml" if l1_intents else "jev")
+        else ("yaml" if l1_intents else ("jev" if l2_intents else "always_on"))
     )
     return {
         "matched": bool(rendered),
@@ -671,6 +786,8 @@ def evaluate(
         "active_titles": [p["title"] for p in packed],
         "suppressed_practices": suppressed,
         "budget_dropped_practices": dropped,
+        "skill_hints": hints if rendered else [],
+        "ponytail_level": level,
         "text": rendered,
         "tokens": tokmod.count(rendered) if rendered else 0,
         "source": source,
@@ -715,6 +832,8 @@ def _empty_result(source: str, t0: float) -> dict[str, Any]:
         "active_titles": [],
         "suppressed_practices": [],
         "budget_dropped_practices": [],
+        "skill_hints": [],
+        "ponytail_level": "full",
         "text": "",
         "tokens": 0,
         "source": source,
@@ -768,12 +887,15 @@ def handle_host_payload(
     if rules is None:
         rules = load_rules()
     cwd = str(payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
-    res = evaluate(prompt, rules=rules, offline=offline, cwd=cwd)
-    res["injected"] = res["text"]
     session_id = str(payload.get("session_id") or payload.get("sessionId") or "")
-    if session_id and res["intents"] and res["injected"]:
-        # Key on intents AND rendered practice ids so a newly cwd-activated practice re-fires the injection.
-        session_key = sorted(res["intents"]) + sorted(f"practice:{p}" for p in res["active_practices"])
+    # Inline `/ponytail ...` controls persist per session; the stored level applies to later prompts.
+    level = _session_ponytail(session_id, detect_ponytail_control(prompt), db_path=session_db_path)
+    res = evaluate(prompt, rules=rules, offline=offline, cwd=cwd, ponytail_level=level)
+    res["injected"] = res["text"]
+    if session_id and res["injected"]:
+        # Key on intents, rendered practice ids AND ponytail level so a cwd-activated practice or a level change re-fires.
+        session_key = (sorted(res["intents"]) + sorted(f"practice:{p}" for p in res["active_practices"])
+                       + [f"ponytail:{res['ponytail_level']}"])
         if not _session_should_inject(session_id, session_key, int(rules.get("session_cooldown_turns", 25)),
                                       db_path=session_db_path):
             res.update(injected="", text="", tokens=0, source="session_dedup", active_practices=[], matched=False)

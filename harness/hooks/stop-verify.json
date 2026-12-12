@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"{root}/harness/hooks/stop_verify.py\" ] && python3 -I \"{root}/harness/hooks/stop_verify.py\"",
+            "timeout": 90
+          }
+        ]
+      }
+    ]
+  }
+}

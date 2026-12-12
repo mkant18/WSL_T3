@@ -13,6 +13,10 @@ from pathlib import Path
 
 import yaml
 
+MATTPOCOCK_URL = "https://github.com/mattpocock/skills"
+MATTPOCOCK_SKIP = {"in-progress"}  # upstream category dirs not synced by default
+_TRUTHY = {"1", "true", "yes", "on"}
+
 SHIM = '#!/usr/bin/env bash\n# managed by wsl-t3 install\nexec uv run --quiet --project "{root}" wsl-t3 "$@"\n'
 
 
@@ -26,6 +30,87 @@ def git(root, *a, check=True):
 def skills(cfg):
     d = cfg["root"] / "skills"
     return sorted(s for s in d.iterdir() if (s / "SKILL.md").is_file()) if d.is_dir() else []
+
+
+def mattpocock_cache(cfg):
+    return cfg["paths"]["state_dir"] / "mattpocock_skills"
+
+
+def mattpocock_skills(cfg):
+    """Cached upstream mattpocock/skills dirs. Repo-managed skills (skills/*) own their names, so a cached skill never shadows one."""
+    d = mattpocock_cache(cfg)
+    own = {s.name for s in skills(cfg)}
+    return sorted(s for s in d.iterdir() if s.is_dir() and (s / "SKILL.md").is_file() and s.name not in own) if d.is_dir() else []
+
+
+def _mattpocock_find(src, include_in_progress):
+    """{skill name: dir} from a checkout laid out as skills/<category>/<name>/SKILL.md (or flat skills/<name>/SKILL.md)."""
+    found, root = {}, Path(src) / "skills"
+    if root.is_symlink() or not root.is_dir():
+        return found
+    for cat in sorted(root.iterdir()):
+        if cat.is_symlink() or not cat.is_dir() or cat.name.startswith(".") or (cat.name in MATTPOCOCK_SKIP and not include_in_progress):
+            continue
+        for d in [cat] if _is_real_file(cat / "SKILL.md") else sorted(cat.iterdir()):
+            if d.is_symlink() or not d.is_dir() or not _is_real_file(d / "SKILL.md"):
+                continue
+            if re.fullmatch(r"[a-z0-9][a-z0-9._-]*", d.name):
+                found.setdefault(d.name, d)
+    return found
+
+
+def _is_real_file(p):
+    """True only for a regular file that is not a symlink (symlinks may point outside the upstream checkout)."""
+    return not p.is_symlink() and p.is_file()
+
+
+def _skip_symlinks(directory, names):
+    """copytree ignore hook: drop every symlink so nothing outside the checkout is read or linked."""
+    return [n for n in names if n == ".git" or os.path.islink(os.path.join(directory, n))]
+
+
+def fetch_mattpocock(cfg, url=None, include_in_progress=False, timeout=60):
+    """Refresh state/mattpocock_skills from upstream (shallow clone). Returns (names, error): on any failure the cache is left untouched."""
+    url = url or os.environ.get("WSL_T3_MATTPOCOCK_URL") or MATTPOCOCK_URL
+    cache = mattpocock_cache(cfg)
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix=".mattpocock.", dir=cache.parent))
+    try:
+        r = subprocess.run(["git", "clone", "--depth", "1", "--quiet", url, str(tmp / "src")], capture_output=True, text=True,
+                           timeout=timeout, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        if r.returncode:
+            msg = (r.stderr or r.stdout).strip().splitlines()
+            return None, msg[-1] if msg else "git clone failed"
+        found = _mattpocock_find(tmp / "src", include_in_progress)
+        if not found:
+            return None, "no skills found upstream"
+        new = tmp / "new"
+        for name, d in found.items():
+            shutil.copytree(d, new / name, ignore=_skip_symlinks)
+        (new / ".source.json").write_text(json.dumps({"url": url, "include_in_progress": include_in_progress, "skills": sorted(found)}, indent=2) + "\n")
+        if cache.exists():
+            os.replace(cache, tmp / "old")
+        os.replace(new, cache)
+        return sorted(found), None
+    except (OSError, subprocess.SubprocessError) as e:
+        return None, str(e)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def sync_mattpocock(cfg, force=False):
+    """Opt-in third-party skills step of `wsl-t3 sync` (WSL_T3_MATTPOCOCK_SYNC=1, or force=True). Never raises and never needs the
+    network: offline/unreachable falls back to the existing cache, and without the opt-in nothing is attempted (verify.sh stays hermetic).
+    Cached skills are linked by install() like repo skills, except names the repo already manages."""
+    if not (force or os.environ.get("WSL_T3_MATTPOCOCK_SYNC", "").lower() in _TRUTHY):
+        return []
+    incl = os.environ.get("WSL_T3_MATTPOCOCK_IN_PROGRESS", "").lower() in _TRUTHY
+    names, err = fetch_mattpocock(cfg, include_in_progress=incl)
+    if names is not None:
+        shadowed = sorted(set(names) & {s.name for s in skills(cfg)})
+        return [f"mattpocock/skills: cached {len(names)} skills" + (f" (repo-managed wins: {', '.join(shadowed)})" if shadowed else "")]
+    have = mattpocock_skills(cfg)
+    return [f"warning: mattpocock/skills fetch skipped ({err}); " + (f"using cache ({len(have)} skills)" if have else "no cache")]
 
 
 def instructions(cfg):
@@ -361,6 +446,10 @@ def _want(cfg):
         canon = p["skill_install_dir"] / s.name  # real dir + symlinked SKILL.md: skillindex's os.walk skips dir symlinks
         ops.append(("canon", canon / "SKILL.md", s / "SKILL.md"))
         ops += [("link", h / s.name, canon) for h in p["skill_hosts"] if h.parent.is_dir()]
+    for s in mattpocock_skills(cfg):  # optional third-party cache; repo skills take precedence (filtered above)
+        canon = p["skill_install_dir"] / s.name
+        ops.append(("canon", canon / "SKILL.md", s / "SKILL.md"))
+        ops += [("link", h / s.name, canon) for h in p["skill_hosts"] if h.parent.is_dir()]
     for f in instructions(cfg):
         ops += [("link", h / f.name, f) for h in p["instruction_hosts"] if h.is_dir()]
     ops.append(("import", p["claude_md"], ["@" + f.name for f in instructions(cfg)]))
@@ -569,6 +658,8 @@ def sync(cfg):
     if br != "main":
         raise SystemExit(f"sync runs on main (the live harness); {root} is on '{br}'")
     print(git(root, "pull", "--ff-only") if git(root, "remote") else "no remote: pull skipped")
+    for m in sync_mattpocock(cfg):
+        print(m)
     manifest.ensure(cfg, True)
     print(install(cfg))
     rows = doctor.checks(cfg, offline=True)

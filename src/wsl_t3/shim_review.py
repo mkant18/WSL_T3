@@ -25,39 +25,72 @@ def inject_log_path(cfg: dict) -> Path:
     return Path(cfg["paths"]["state_dir"]) / "shim_inject.jsonl"
 
 
-def budget(rules: dict[str, Any]) -> dict[str, Any]:
-    """Static budget lint. `cap` is the injection budget. Untrimmed figures render every enabled practice with no cap;
-    rendered figures use the real priority-packed render at `cap`, which never cuts a practice mid-sentence."""
+def _variants(p: dict[str, Any]) -> list[str]:
+    """Every instruction wording a practice can render (base plus any ponytail level variants)."""
+    return [p["instruction"], *(v for v in (p.get("levels") or {}).values())]
+
+
+def _scenario(rules: dict[str, Any], intent_ids: list[str]) -> dict[str, Any]:
+    """Worst-case injection for these intents: their practices + every always_on + every cwd-scoped practice
+    (cwd assumed to match, no opt-outs, longest ponytail wording), rendered untrimmed and at the real cap."""
     prac, cap = rules["practices"], rules["max_injected_tokens"]
-    intents = list(rules["intents"])
-    per = {k: tokens.count(p["instruction"]) for k, p in prac.items()}
-    enabled = [dict(p, id=k) for k, p in prac.items() if p.get("enabled", True)]
-    untrimmed = tokens.count(prompt_shim.render_injection(intents, enabled, 10**6)) if enabled else 0
-    rendered = prompt_shim.render_injection(intents, enabled, cap) if enabled else ""
-    packed = {p["id"] for p in prompt_shim.pack_practices(intents, enabled, cap)}
-    dropped = [p["id"] for p in enabled if p["id"] not in packed]
-    per_intent = {}
-    for iid, intent in rules["intents"].items():
-        if not intent.get("enabled", True):
-            continue
-        ps = [dict(prac[k], id=k) for k in intent["practices"] if k in prac and prac[k].get("enabled", True)]
-        per_intent[iid] = tokens.count(prompt_shim.render_injection([iid], ps, 10**6)) if ps else 0
+    ids: list[str] = []
+    for iid in intent_ids:
+        ids += [k for k in rules["intents"][iid]["practices"] if k in prac]
+    ids += [k for k, p in prac.items() if p.get("always_on") or p.get("cwd_re")]
+    ids = [k for k in dict.fromkeys(ids) if prac[k].get("enabled", True)]
+    cands = [dict(prac[k], id=k, instruction=max(_variants(prac[k]), key=tokens.count)) for k in ids]
+    hints = prompt_shim.dedupe_hints(h for iid in intent_ids for h in rules["intents"][iid].get("skill_hints", []))
+    full = prompt_shim.render_injection(intent_ids, cands, 10**6, hints)
+    packed = prompt_shim.pack_practices(intent_ids, cands, cap, hints)
+    rendered = prompt_shim._render_block(intent_ids, packed, hints) if packed else ""
+    kept = {p["id"] for p in packed}
+    return {
+        "untrimmed": tokens.count(full) if cands else 0,
+        "rendered": tokens.count(rendered) if rendered else 0,
+        "dropped": [p["id"] for p in cands if p["id"] not in kept],
+        "truncated": [p["id"] for p in packed if f"- {p['title']}: {p['instruction']}" not in rendered],
+        "ellipsis": "..." in full or "..." in rendered,
+    }
+
+
+def budget(rules: dict[str, Any]) -> dict[str, Any]:
+    """Static budget lint over the injections that can actually co-occur (never the whole catalog at once):
+    (a) every practice wording is <= PRACTICE_MAX_TOKENS;
+    (b) each enabled intent alone, plus always_on and cwd-scoped practices, fits `cap` with no priority drop or "...";
+    (c) the worst pair of enabled intents, plus always_on and cwd-scoped practices, fits `cap` the same way.
+    The no-intent case (`(always_on)`: always_on + cwd-scoped only) is checked with the singles."""
+    prac, cap = rules["practices"], rules["max_injected_tokens"]
+    per = {k: max(tokens.count(t) for t in _variants(p)) for k, p in prac.items()}
     over = sorted(k for k, n in per.items() if n > PRACTICE_MAX_TOKENS)
-    # Verifier: every rendered practice must appear verbatim as a whole line (never cut mid-sentence).
-    truncated = [p["id"] for p in enabled if p["id"] in packed
-                 and f"- {p['title']}: {p['instruction']}" not in rendered]
+    live = [i for i, v in rules["intents"].items() if v.get("enabled", True)]
+    singles = {"(always_on)": _scenario(rules, [])}
+    singles.update({i: _scenario(rules, [i]) for i in live})
+    pairs = {f"{a}+{b}": _scenario(rules, [a, b]) for n, a in enumerate(live) for b in live[n + 1:]}
+    every = {**singles, **pairs}
+    worst_pair = max(pairs, key=lambda k: pairs[k]["untrimmed"], default=None)
+    dropped = sorted({d for sc in every.values() for d in sc["dropped"]})
     return {
         "practice_tokens": per,
         "over": over,
         "over_40_practices": over,
         "cap": cap,
-        "untrimmed_worst_case_tokens": untrimmed,
-        "worst_case_tokens": untrimmed,
-        "rendered_worst_case_tokens": tokens.count(rendered) if rendered else 0,
+        "per_intent_tokens": {k: sc["untrimmed"] for k, sc in singles.items()},
+        "over_cap_intents": sorted(k for k, sc in singles.items() if sc["untrimmed"] > cap),
+        "per_intent_dropped": {k: sc["dropped"] for k, sc in singles.items() if sc["dropped"]},
+        "worst_single": max(singles, key=lambda k: singles[k]["untrimmed"]),
+        "worst_single_tokens": max(sc["untrimmed"] for sc in singles.values()),
+        "worst_pair": worst_pair,
+        "worst_pair_tokens": pairs[worst_pair]["untrimmed"] if worst_pair else 0,
+        "per_pair_tokens": {k: sc["untrimmed"] for k, sc in pairs.items()},
+        "over_cap_pairs": sorted(k for k, sc in pairs.items() if sc["untrimmed"] > cap),
+        "dropped_pairs": {k: sc["dropped"] for k, sc in pairs.items() if sc["dropped"]},
+        "untrimmed_worst_case_tokens": max(sc["untrimmed"] for sc in every.values()),
+        "worst_case_tokens": max(sc["untrimmed"] for sc in every.values()),
+        "rendered_worst_case_tokens": max(sc["rendered"] for sc in every.values()),
         "dropped_worst_case": dropped,
-        "per_intent_tokens": per_intent,
-        "over_cap_intents": sorted(i for i, n in per_intent.items() if n > cap),
-        "truncated": truncated,
+        "ellipsis": sorted(k for k, sc in every.items() if sc["ellipsis"]),
+        "truncated": sorted({t for sc in every.values() for t in sc["truncated"]}),
     }
 
 
@@ -123,11 +156,13 @@ def _is_assistant_reply_compliant(text: str) -> bool:
 
 
 def compliance(events: list[dict[str, Any]], *, assistant_replies: dict[str, list[str]] | None = None,
-               db_path: Path | None = None, projects_dir: Path | None = None) -> dict[str, Any]:
+               db_path: Path | None = None, projects_dir: Path | None = None,
+               sources: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Share of injected turns whose post-injection assistant reply opens with `Active practices:`.
 
     Replies come from `assistant_replies` (session_id -> replies aligned with that session's injected turns), else a
-    `shim_assistant_replies(session_id, turn_sha, text)` table in `db_path`, else local Claude session transcripts.
+    `shim_assistant_replies(session_id, turn_sha, text)` table in `db_path`, else local host transcripts
+    (Claude, Codex, Pi, Antigravity/T3 via configured globs).
     Unavailable data yields checked_turns=0 (fail-open)."""
     injected: dict[str, list[dict[str, Any]]] = {}
     for e in events:
@@ -139,7 +174,7 @@ def compliance(events: list[dict[str, Any]], *, assistant_replies: dict[str, lis
         try:
             replies = _replies_from_db(db_path, injected) if db_path else None
             if replies is None:
-                replies = _replies_from_transcripts(injected, projects_dir)
+                replies = _replies_from_transcripts(injected, projects_dir, sources)
         except Exception:  # noqa: BLE001 - metric must never fail the review
             replies = {}
     checked = compliant = 0
@@ -170,36 +205,128 @@ def _replies_from_db(db_path: Path | None, injected: dict[str, list[dict[str, An
         conn.close()
 
 
-def _replies_from_transcripts(injected: dict[str, list[dict[str, Any]]], projects_dir: Path | None) -> dict[str, list[str]]:
-    """First assistant text after each user prompt, keyed by the same turn_sha the injection log records."""
+# Default transcript globs per host (claude is resolved via `projects_dir`/`*/<sid>.jsonl`). Overridable per host with
+# WSL_T3_TELEMETRY_<HOST>_GLOB or telemetry.sources entries; hosts without a standard path (antigravity, t3) are env-only.
+_HOST_DEFAULT_GLOBS = {"codex": "~/.codex/sessions/**/*.jsonl", "pi": "~/.pi/agent/sessions/**/*.jsonl"}
+_HOST_ORDER = ("claude", "codex", "pi", "antigravity", "t3")
+
+
+def _host_globs(sources: list[dict[str, Any]] | None) -> dict[str, str]:
+    import os
+    out = dict(_HOST_DEFAULT_GLOBS)
+    for s in sources or []:
+        if isinstance(s, dict) and s.get("host") and s.get("glob"):
+            out[str(s["host"])] = str(s["glob"])
+    for h in _HOST_ORDER[1:]:
+        if os.environ.get(f"WSL_T3_TELEMETRY_{h.upper()}_GLOB"):
+            out[h] = os.environ[f"WSL_T3_TELEMETRY_{h.upper()}_GLOB"]
+    return out
+
+
+def _find_by_name(pattern: str, sids: set[str]) -> dict[str, Path]:
+    """One glob walk (no file opens); a session file is one whose name contains the session id."""
+    import glob
+    import os
+    found: dict[str, Path] = {}
+    for f in glob.iglob(os.path.expanduser(pattern), recursive=True):
+        name = os.path.basename(f)
+        for sid in sids:
+            if sid in name and sid not in found:
+                found[sid] = Path(f)
+    return found
+
+
+def _blocks_text(content: Any, kinds: tuple[str, ...]) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") in kinds
+                       and isinstance(b.get("text"), str))
+    return ""
+
+
+def _turn_pair(entry: dict[str, Any]) -> tuple[str, str] | None:
+    """(role, text) for one transcript record across hosts, else None. Claude `{type, message}`, Codex
+    `{type: response_item, payload: {type: message, role, content}}`, Pi/Antigravity/T3 `{message: {role, content}}`
+    or flat `{role, content}`. Tool-use / thinking-only entries yield empty assistant text (prompt stays pending)."""
+    msg = entry.get("message") if isinstance(entry.get("message"), dict) else None
+    if entry.get("type") == "response_item" and isinstance(entry.get("payload"), dict):
+        pl = entry["payload"]
+        if pl.get("type") != "message":
+            return None
+        msg = pl
+    elif msg is None and isinstance(entry.get("role"), str):
+        msg = entry
+    if msg is None:
+        return None
+    role = msg.get("role") or entry.get("type")
+    content = msg.get("content")
+    if role == "user":
+        # a user turn carrying only tool_result blocks is not a prompt
+        return ("user", _blocks_text(content, ("text", "input_text"))) if content is not None else None
+    if role == "assistant":
+        if isinstance(content, list):
+            return ("assistant", _blocks_text(content, ("text", "output_text")))
+        return ("assistant", str(content or ""))
+    return None
+
+
+def _shas_from_transcript(path: Path) -> dict[str, str]:
+    """turn_sha -> first assistant text after that user prompt. Unreadable file / malformed lines fail open."""
     import hashlib
-    root = Path(projects_dir) if projects_dir else Path.home() / ".claude" / "projects"
-    out: dict[str, list[str]] = {}
-    if not root.is_dir():
-        return out
-    for sid, evs in injected.items():
-        files = list(root.glob(f"*/{sid}.jsonl"))
-        if not files:
+    by_sha: dict[str, str] = {}
+    pending: str | None = None
+    try:
+        lines = path.read_text(errors="replace").splitlines()
+    except OSError:
+        return by_sha
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
             continue
-        by_sha: dict[str, str] = {}
-        pending: str | None = None
-        for line in files[0].read_text(errors="replace").splitlines():
-            try:
-                entry = json.loads(line)
-            except ValueError:
-                continue
-            msg = entry.get("message") if isinstance(entry.get("message"), dict) else {}
-            content = msg.get("content")
-            if entry.get("type") == "user" and isinstance(content, str):
-                pending = hashlib.sha1(content.encode("utf-8", "replace")).hexdigest()[:12]
-            elif entry.get("type") == "assistant" and pending is not None:
-                texts = [b.get("text", "") for b in (content or []) if isinstance(b, dict) and b.get("type") == "text"] \
-                    if isinstance(content, list) else [str(content or "")]
-                reply = "".join(texts)
-                if reply:  # thinking / tool_use-only entries keep the prompt pending until the text block arrives
-                    by_sha.setdefault(pending, reply)
-                    pending = None
-        out[sid] = [by_sha.get(str(e.get("turn_sha")), "") for e in evs]
+        pair = _turn_pair(entry) if isinstance(entry, dict) else None
+        if not pair:
+            continue
+        role, text = pair
+        if role == "user":
+            if text:
+                pending = hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()[:12]
+        elif pending is not None and text:  # thinking / tool_use-only entries keep the prompt pending
+            by_sha.setdefault(pending, text)
+            pending = None
+    return by_sha
+
+
+def _replies_from_transcripts(injected: dict[str, list[dict[str, Any]]], projects_dir: Path | None,
+                              sources: list[dict[str, Any]] | None = None) -> dict[str, list[str]]:
+    """First assistant text after each user prompt, keyed by the same turn_sha the injection log records.
+
+    Claude: `<projects_dir>/*/<sid>.jsonl`. Other hosts (codex, pi, antigravity, t3): files whose name contains the
+    session id under the host's glob (see `_host_globs`). An event's `host` narrows the search; unknown host tries all.
+    Hosts without a configured glob, and sessions without a file, are skipped (fail-open)."""
+    out: dict[str, list[str]] = {}
+    if not injected:
+        return out
+    paths: dict[str, Path] = {}
+    root = Path(projects_dir) if projects_dir else Path.home() / ".claude" / "projects"
+    claude_ok = root.is_dir()
+    globs = _host_globs(sources)
+    for sid, evs in injected.items():
+        hosts = {str(e.get("host") or "") for e in evs}
+        if claude_ok and (hosts & {"", "claude"}):
+            hit = next(iter(root.glob(f"*/{sid}.jsonl")), None)
+            if hit:
+                paths[sid] = hit
+    for host in _HOST_ORDER[1:]:
+        want = {sid for sid, evs in injected.items() if sid not in paths
+                and ({str(e.get("host") or "") for e in evs} & {"", host})}
+        if want and host in globs:
+            paths.update(_find_by_name(globs[host], want))
+    for sid, evs in injected.items():
+        if sid in paths:
+            by_sha = _shas_from_transcript(paths[sid])
+            out[sid] = [by_sha.get(str(e.get("turn_sha")), "") for e in evs]
     return out
 
 
@@ -276,15 +403,20 @@ def findings(b: dict, rp: dict | None, inj: dict | None, eff: dict | None, rules
                   "msg": f"{k} is {b['practice_tokens'][k]} tokens (> {PRACTICE_MAX_TOKENS}); trim"})
     for iid in b["over_cap_intents"]:
         f.append({"kind": "budget", "target": iid, "lever": "instruction",
-                  "msg": f"{iid} untrimmed worst-case {b['per_intent_tokens'][iid]} > cap {b['cap']}; trim or split its practices"})
+                  "msg": f"{iid} + always_on/cwd practices render {b['per_intent_tokens'][iid]} > cap {b['cap']}; "
+                         f"trim or split its practices"})
+    for pair in b["over_cap_pairs"]:
+        f.append({"kind": "budget", "target": pair, "lever": "instruction",
+                  "msg": f"intent pair {pair} + always_on/cwd practices render {b['per_pair_tokens'][pair]} > cap {b['cap']}; "
+                         f"trim practices or skill_hints"})
     if b["dropped_worst_case"]:
         ids = b["dropped_worst_case"]
         f.append({"kind": "budget", "target": "dropped_practices", "lever": "instruction",
-                  "msg": f"{len(ids)} enabled practice(s) priority-dropped from worst-case injection "
-                         f"(untrimmed {b['untrimmed_worst_case_tokens']} > cap {b['cap']}): {', '.join(ids)}"})
-    if b["rendered_worst_case_tokens"] > b["cap"]:
-        f.append({"kind": "budget", "target": "injection", "lever": "instruction",
-                  "msg": f"rendered worst-case injection {b['rendered_worst_case_tokens']} > cap {b['cap']}"})
+                  "msg": f"{len(ids)} enabled practice(s) priority-dropped from a single-intent or pair injection "
+                         f"(worst {b['untrimmed_worst_case_tokens']} > cap {b['cap']}): {', '.join(ids)}"})
+    for k in b["ellipsis"]:
+        f.append({"kind": "budget", "target": k, "lever": "instruction",
+                  "msg": f"rendered injection for {k} contains '...' (truncation marker); reword the practice or hint"})
     for k in b["truncated"]:
         f.append({"kind": "budget", "target": k, "lever": "instruction",
                   "msg": f"{k} is cut mid-sentence in the rendered injection"})
@@ -337,7 +469,8 @@ def review(cfg: dict, days: int = 14, rules_path: Path | None = None, corpus: Pa
     rows = read_injections(cfg, since)
     inj = injection_stats(rows, rules) if rows else None
     eff = effect(cfg, Store(cfg), rows, since) if rows else None
-    comp = compliance(rows, db_path=prompt_shim.cache_path()) if rows else compliance([])
+    comp = compliance(rows, db_path=prompt_shim.cache_path(),
+                      sources=(cfg.get("telemetry") or {}).get("sources")) if rows else compliance([])
     return {"days": days, "budget": b, "replay": rp, "injection": inj, "effect": eff, "compliance": comp,
             "findings": findings(b, rp, inj, eff, rules, comp)}
 
@@ -357,9 +490,13 @@ def audit_block(cfg: dict, days: int = 14, max_tokens: int = 200) -> str:
 def render_text(r: dict[str, Any]) -> str:
     b, rp, inj = r["budget"], r["replay"], r["injection"]
     out = [f"shim review ({r['days']}d)",
-           f"budget: rendered worst-case {b['rendered_worst_case_tokens']}/{b['cap']} tokens "
-           f"(untrimmed {b['untrimmed_worst_case_tokens']}); priority-dropped: {', '.join(b['dropped_worst_case']) or 'none'}; "
-           f"over-40: {', '.join(b['over']) or 'none'}",
+           f"budget: per-practice <= {PRACTICE_MAX_TOKENS} tokens; over-40: {', '.join(b['over']) or 'none'}",
+           f"budget: single-intent worst-case {b['worst_single_tokens']}/{b['cap']} tokens ({b['worst_single']}); "
+           f"over-cap: {', '.join(b['over_cap_intents']) or 'none'}",
+           f"budget: pair worst-case {b['worst_pair_tokens']}/{b['cap']} tokens ({b['worst_pair'] or 'n/a'}); "
+           f"over-cap: {', '.join(b['over_cap_pairs']) or 'none'}; "
+           f"priority-dropped: {', '.join(b['dropped_worst_case']) or 'none'}; "
+           f"ellipsis: {', '.join(b['ellipsis']) or 'none'}",
            f"replay: FP on negatives={rp['false_positives']} negated_fired={rp['negated_fired']} skipped_rows={rp['skipped_rows']}"]
     for iid, c in rp["intents"].items():
         tag = " [shadow]" if c.get("shadow") else ""
