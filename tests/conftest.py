@@ -20,3 +20,9 @@ def cfg(tmp_path, monkeypatch):
 def _no_shim_log(monkeypatch):
     """Keep host-payload tests from appending to the real $STATE/shim_inject.jsonl."""
     monkeypatch.setenv("WSL_T3_SHIM_NO_LOG", "1")
+
+
+@pytest.fixture(autouse=True)
+def _all_hints(monkeypatch):
+    """Shim tests use synthetic hint names; real runs drop hints for skills that are not installed."""
+    monkeypatch.setenv("WSL_T3_SHIM_ALL_HINTS", "1")
