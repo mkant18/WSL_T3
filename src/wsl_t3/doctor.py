@@ -144,6 +144,110 @@ def _context_mode_check(cfg):
     return "ok", f"{CONTEXT_MODE_PIN} verified ({len(pairs)} hashes), no unmanaged duplicates"
 
 
+# ---- AI stack checks (offline: local files + at most one local `--version` exec) ----
+
+# Skills published in github.com/mattpocock/skills (counted by directory name; no content scanning).
+MATTPOCOCK_SKILLS = frozenset({
+    "caveman", "design-an-interface", "diagnose", "edit-article", "git-guardrails-claude-code",
+    "grill-me", "handoff", "improve-codebase-architecture", "migrate-to-shoehorn", "obsidian-vault",
+    "qa", "request-refactor-plan", "scaffold-exercises", "setup-matt-pocock-skills", "setup-pre-commit",
+    "tdd", "to-issues", "to-prd", "triage", "ubiquitous-language", "wayfinder", "write-a-skill", "zoom-out",
+})
+GUARDRAIL_HOOKS = ("guard_destructive", "stop_verify")
+
+
+def _read_json(path: Path):
+    try:
+        d = json.loads(path.read_text())
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _ponytail_check():
+    f = Path.home() / ".agents/skills/ponytail/SKILL.md"
+    if f.is_file():
+        return True, str(f)
+    return False, f"missing {f} -> install the ponytail skill into ~/.agents/skills/ponytail"
+
+
+def _mattpocock_check():
+    home = Path.home()
+    roots = [home / ".agents/skills", home / ".claude/skills"]
+    found = set()
+    for root in roots:
+        try:
+            for d in root.iterdir():
+                if d.name in MATTPOCOCK_SKILLS and (d / "SKILL.md").is_file():
+                    found.add(d.name)
+        except OSError:
+            continue
+    # Claude plugin marketplace/cache copy of the pack (bounded walk, local only)
+    plug = home / ".claude/plugins"
+    for sub in ("marketplaces", "cache"):
+        base = plug / sub
+        if not base.is_dir():
+            continue
+        base_len = len(base.parts)
+        for dp, dns, fns in os.walk(base):
+            if len(Path(dp).parts) - base_len > 5:
+                dns[:] = []
+                continue
+            dns[:] = [d for d in dns if d not in (".git", "node_modules")]
+            if "SKILL.md" in fns and Path(dp).name in MATTPOCOCK_SKILLS:
+                found.add(Path(dp).name)
+    if found:
+        return True, f"{len(found)} installed ({', '.join(sorted(found)[:6])}{', ...' if len(found) > 6 else ''})"
+    return False, "none found -> npx skills@latest add mattpocock/skills"
+
+
+def _ast_grep_check():
+    """`ast-grep` is unambiguous; bare `sg` may be util-linux/shadow `sg`, so it must identify as ast-grep."""
+    for name in ("ast-grep", "sg"):
+        w = _which(name)
+        if not w:
+            continue
+        try:
+            r = subprocess.run([w, "--version"], capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL)
+            out = (r.stdout + r.stderr).strip()
+        except Exception:
+            continue
+        if "ast-grep" in out.lower():
+            return True, f"{w} ({out.splitlines()[0][:40]})"
+    return False, "missing -> npm i -g @ast-grep/cli (or cargo install ast-grep); note util-linux `sg` is not ast-grep"
+
+
+def _context7_check():
+    home = Path.home()
+    hits = []
+
+    def has(servers):
+        return isinstance(servers, dict) and any(
+            "context7" in k.lower() or "context7" in json.dumps(v).lower() for k, v in servers.items())
+
+    st = _read_json(home / ".claude/settings.json")
+    if has(st.get("mcpServers")) or any("context7" in str(k).lower() for k in (st.get("enabledPlugins") or {})):
+        hits.append("~/.claude/settings.json")
+    cj = _read_json(home / ".claude.json")
+    if has(cj.get("mcpServers")) or any(
+            has(pv.get("mcpServers")) for pv in (cj.get("projects") or {}).values() if isinstance(pv, dict)):
+        hits.append("~/.claude.json")
+    if has(_read_json(home / ".gemini/config/mcp_config.json").get("mcpServers")):
+        hits.append("~/.gemini/config/mcp_config.json")
+    if hits:
+        return True, "configured in " + ", ".join(hits)
+    return False, "not configured -> claude mcp add context7 -- npx -y @upstash/context7-mcp"
+
+
+def _guardrail_hooks_check():
+    hooks = _read_json(Path.home() / ".claude/settings.json").get("hooks")
+    blob = json.dumps(hooks).lower() if hooks else ""
+    missing = [h for h in GUARDRAIL_HOOKS if h not in blob and h.replace("_", "-") not in blob]
+    if not missing:
+        return True, "guard_destructive + stop_verify wired in ~/.claude/settings.json"
+    return False, f"not wired: {', '.join(missing)} -> run: wsl-t3 sync"
+
+
 def checks(cfg, offline=False):
     p = cfg["paths"]
     out = []
@@ -193,6 +297,14 @@ def checks(cfg, offline=False):
     except Exception as e:  # the check itself must not crash doctor
         cm_status, cm_detail = "fail", f"check error: {str(e)[:100]}"
     add("plugin context-mode", cm_status == "ok", cm_detail, warn=(cm_status == "warn"))
+    for name, fn in (("skill ponytail", _ponytail_check), ("skills mattpocock", _mattpocock_check),
+                     ("cli ast-grep", _ast_grep_check), ("mcp context7", _context7_check),
+                     ("hooks guardrails", _guardrail_hooks_check)):
+        try:
+            ok, detail = fn()
+        except Exception as e:  # a stack check must never crash doctor
+            ok, detail = False, f"check error: {str(e)[:100]}"
+        add(name, ok, detail, warn=True)
     try:
         sh_rules = prompt_shim.load_rules(prompt_shim.rules_path(cfg))
         en_i = sum(1 for i in sh_rules["intents"].values() if i["enabled"])
