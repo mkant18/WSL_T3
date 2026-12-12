@@ -1,7 +1,9 @@
-"""Batched judging: ONE prompt (<=3,000 input tokens TOTAL per reel) scores every unseen item. Backends: anthropic | openrouter | openai | openai_compat | heuristic | mock | replay."""
+"""Batched judging: ONE prompt (<=3,000 input tokens TOTAL per reel) scores every unseen item. Backends: anthropic | openrouter | openai | openai_compat | claude_cli | heuristic | mock | replay."""
 import json
 import os
 import re
+import shutil
+import subprocess
 import urllib.request
 
 from . import tokens
@@ -202,33 +204,86 @@ PRESETS = {  # name -> wire protocol, endpoint, default model, key env var
     "openrouter": {"proto": "openai", "base_url": "https://openrouter.ai/api/v1", "model": "anthropic/claude-haiku-5-5", "key_env": "OPENROUTER_API_KEY"},
     "openai": {"proto": "openai", "base_url": "https://api.openai.com/v1", "model": "gpt-5-mini", "key_env": "OPENAI_API_KEY"},
     "openai_compat": {"proto": "openai", "base_url": "http://localhost:11434/v1", "model": "", "key_env": ""},  # Ollama/Together/vLLM: set llm.base_url + model
+    "claude_cli": {"proto": "claude_cli", "base_url": "local:claude-cli", "model": "haiku", "key_env": ""},  # headless official `claude -p` using Claude OAuth login
 }
-AUTO_ORDER = ("openrouter", "anthropic")  # first with a key wins; else heuristic
+AUTO_ORDER = ("openrouter", "anthropic")  # API key order; claude_cli checked next if logged in; else heuristic
 OFFLINE = ("heuristic", "mock", "replay")
+_TRUTHY = frozenset({"1", "true", "yes", "on"})
+
+
+def _claude_bin() -> str | None:
+    override = os.environ.get("WSL_T3_CLAUDE_BIN", "").strip()
+    if override:
+        return override if os.path.isfile(override) and os.access(override, os.X_OK) else shutil.which(override)
+    return shutil.which("claude")
+
+
+def claude_cli_auth_status(timeout: int = 5) -> dict:
+    """Offline-safe local auth probe via `claude auth status`. Never reads or exposes OAuth tokens."""
+    if os.environ.get("WSL_T3_DISABLE_CLAUDE_CLI", "").strip().lower() in _TRUTHY:
+        return {"available": False, "loggedIn": False, "reason": "disabled via WSL_T3_DISABLE_CLAUDE_CLI"}
+    bin_path = _claude_bin()
+    if not bin_path:
+        return {"available": False, "loggedIn": False, "reason": "claude CLI not found on PATH"}
+    try:
+        r = subprocess.run([bin_path, "auth", "status"], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        raw = (r.stdout or "").strip()
+        data = json.loads(raw) if raw else {}
+        if not isinstance(data, dict):
+            return {"available": True, "loggedIn": False, "bin": bin_path, "reason": "unparseable auth status"}
+        return {
+            "available": True,
+            "bin": bin_path,
+            "loggedIn": bool(data.get("loggedIn")),
+            "authMethod": str(data.get("authMethod") or ""),
+            "subscriptionType": str(data.get("subscriptionType") or ""),
+            "planTier": str(data.get("planTier") or ""),
+            "loginExpiresAt": str(data.get("loginExpiresAt") or ""),
+        }
+    except Exception as e:
+        return {"available": True, "loggedIn": False, "bin": bin_path, "reason": f"{type(e).__name__}: {str(e)[:80]}"}
+
+
+def _model_compatible(backend_name: str, model: str) -> bool:
+    """Guard #19: never pass an obvious OpenAI model name to Anthropic/Claude CLI or vice versa in auto mode."""
+    m = (model or "").strip().lower()
+    if not m:
+        return False
+    if backend_name in ("anthropic", "claude_cli") and re.match(r"^(?:gpt-|o[134]-|o[134]$)", m):
+        return False
+    if backend_name == "openai" and m.startswith("claude"):
+        return False
+    return True
 
 
 def resolve(cfg, backend=None):
     """-> {name, proto, base_url, model, key_env, key} for an LLM backend, or {name} for heuristic/mock/replay.
     An explicitly chosen backend (config llm.backend or the CLI, if it equals config) takes llm.base_url/model/api_key_env over the preset.
-    An auto-picked backend takes only llm.model: base_url/api_key_env would send a provider key to an arbitrary endpoint."""
+    An auto-picked backend takes per-backend llm.models[name] or a compatible llm.model; base_url/api_key_env are never forwarded in auto mode."""
     L = cfg["llm"]
     backend = None if backend == "auto" else backend  # CLI "auto" = defer to config
     want = backend or L.get("backend") or "auto"
     auto_picked = want == "auto"
     if auto_picked:
-        want = next((n for n in AUTO_ORDER if os.environ.get(PRESETS[n]["key_env"])), "heuristic")
+        want = next((n for n in AUTO_ORDER if os.environ.get(PRESETS[n]["key_env"])), None)
+        if want is None:
+            st = claude_cli_auth_status()
+            want = "claude_cli" if st.get("loggedIn") else "heuristic"
     own = not auto_picked and want == (L.get("backend") or "auto")
     if want in OFFLINE:
         return {"name": want}
     if want not in PRESETS:
         raise ValueError(f"unknown judge backend {want!r}; choose from {sorted(PRESETS) + list(OFFLINE) + ['auto']}")
     b = dict(PRESETS[want], name=want)
+    per_backend_models = L.get("models") if isinstance(L.get("models"), dict) else {}
     if own:
         for k, ck in (("base_url", "base_url"), ("model", "model"), ("key_env", "api_key_env")):
             if L.get(ck):
                 b[k] = L[ck]
-    elif auto_picked and L.get("model"):
+    elif auto_picked and L.get("model") and _model_compatible(want, L["model"]):
         b["model"] = L["model"]
+    if per_backend_models.get(want):
+        b["model"] = str(per_backend_models[want])
     b["key"] = os.environ.get(b["key_env"], "") if b["key_env"] else ""
     return b
 
@@ -251,7 +306,10 @@ def call_anthropic(b, cfg, packet):
 def call_openai(b, cfg, packet):
     body = {"model": b["model"], "messages": [{"role": "system", "content": packet["system"]}, {"role": "user", "content": packet["user"]}]}
     if b["name"] == "openai":  # real OpenAI gpt-5 models reject max_tokens and temperature
-        body["max_completion_tokens"] = cfg["llm"]["output_cap"]
+        cap = int(cfg["llm"].get("openai_output_cap") or cfg["llm"]["output_cap"])
+        body["max_completion_tokens"] = cap
+        if cfg["llm"].get("openai_reasoning_effort"):
+            body["reasoning_effort"] = str(cfg["llm"]["openai_reasoning_effort"])
     else:
         body.update(max_tokens=cfg["llm"]["output_cap"], temperature=0)
     r = _post(b["base_url"].rstrip("/") + "/chat/completions", body,
@@ -259,12 +317,48 @@ def call_openai(b, cfg, packet):
     return _array(r["choices"][0]["message"]["content"] or ""), (r.get("usage") or {}).get("prompt_tokens", packet["total"])
 
 
+def call_claude_cli(b, cfg, packet):
+    """Run the official `claude -p` CLI headlessly using its own OAuth credential store (never reads/logs tokens).
+    Do NOT pass --bare (which disables OAuth); disable tools, MCPs, user settings/hooks, and session persistence instead."""
+    bin_path = _claude_bin()
+    if not bin_path:
+        raise FileNotFoundError("claude CLI not found on PATH")
+    timeout = int(cfg["llm"].get("claude_cli_timeout") or 90)
+    cmd = [
+        bin_path, "-p",
+        "--output-format", "json",
+        "--no-session-persistence",
+        "--tools", "",
+        "--strict-mcp-config",
+        "--mcp-config", '{"mcpServers":{}}',
+        "--setting-sources", "",
+        "--system-prompt", packet["system"],
+    ]
+    if b.get("model"):
+        cmd += ["--model", str(b["model"])]
+    r = subprocess.run(cmd, input=packet["user"], capture_output=True, text=True, timeout=timeout)
+    if r.returncode != 0:
+        raise RuntimeError(f"claude CLI exited {r.returncode}: {(r.stderr or r.stdout).strip()[:160]}")
+    raw = (r.stdout or "").strip()
+    data = json.loads(raw)
+    if isinstance(data, dict):
+        if data.get("is_error"):
+            raise RuntimeError(str(data.get("result") or "claude CLI returned error")[:160])
+        txt = str(data.get("result") or "")
+        usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        billed = int(usage.get("input_tokens") or 0) + int(usage.get("cache_read_input_tokens") or 0) + int(usage.get("cache_creation_input_tokens") or 0)
+        return _array(txt), (billed or packet["total"])
+    if isinstance(data, list):
+        return data, packet["total"]
+    raise ValueError("unexpected claude CLI JSON output")
+
+
 def call_replay(cfg, packet):
     """Canned judge reply (JSON array keyed by row id) from WSL_T3_REPLAY or llm.replay: exercises LLM parsing/validation offline."""
     return json.loads(open(os.environ.get("WSL_T3_REPLAY") or cfg["llm"]["replay"]).read()), 0
 
 
-CALLS = {"anthropic": call_anthropic, "openai": call_openai}
+CALLS = {"anthropic": call_anthropic, "openai": call_openai, "claude_cli": call_claude_cli}
 
 
 def _repos(raw, candidates):
@@ -297,9 +391,11 @@ def validate(v, cfg, primary="", candidates=None):
         raise ValueError("bad verdict")
     a = v.get("artifact") or v.get("a") or {}
     kind = a.get("kind") or a.get("k") or "none"
+    raw_targets = v.get("targets") or v.get("t") or []
+    clean_targets = [s for s in (str(t).strip()[:80] for t in (raw_targets if isinstance(raw_targets, list) else [])) if s][:4]
     out = {"verdict": verdict, "fit": max(0, min(100, int(v.get("fit", v.get("f", 0))))),
            "category": v.get("category") or v.get("c") or "Other", "primary": v.get("primary") or primary,
-           "targets": [str(t) for t in (v.get("targets") or v.get("t") or [])][:4], "summary": str(v.get("summary") or v.get("s") or "").strip(),
+           "targets": clean_targets, "summary": str(v.get("summary") or v.get("s") or "").strip(),
            "note": str(v.get("note") or v.get("n") or "").strip(),
            "artifact": {"kind": kind if kind in FORMS else "none", "title": a.get("title") or a.get("t") or "", "body": a.get("body") or a.get("b") or ""}}
     out["repos"] = _repos(v.get("repos", v.get("r")), candidates)
@@ -309,6 +405,9 @@ def validate(v, cfg, primary="", candidates=None):
             out.update(verdict="park", fit=min(out["fit"], 35), targets=[], note=(out["note"] + " [apply_project had no valid target repo]").strip())
     elif out["repos"] and not out["targets"]:
         out["targets"] = [x["repo"] for x in out["repos"]]
+    elif verdict == "park" and candidates is not None:
+        # #20: prevent hallucinated repo names from leaking into park display targets
+        out["targets"] = [candidates[t.lower()] for t in out["targets"] if t.lower() in candidates]
     if out["category"] not in cfg["notion"]["categories"]:
         out["category"] = "Other"
     if verdict == "skip" and not (out["summary"] or out["note"]):

@@ -300,7 +300,39 @@ def main(argv=None):
     sh_rv.add_argument("--candidate", default=None, help="staged candidate rules YAML to gate instead of the live rules")
     sh_rv.add_argument("--corpus", default=None, help="labeled JSONL (default fixtures/shim_corpus/shim_corpus.jsonl)")
     sh_rv.add_argument("--json", action="store_true")
+    sh_vr = sh_sub.add_parser("verify", help="verify 100%% element coverage, cwd/ponytail rules, and all 5 host adapters")
+    sh_vr.add_argument("--corpus", default=None)
+    sh_vr.add_argument("--json", action="store_true")
+    sh_ut = sh_sub.add_parser("utilization", help="show per-element firing, silent host hook gaps, and behavioral adherence")
+    sh_ut.add_argument("--days", type=int, default=14)
+    sh_ut.add_argument("--json", action="store_true")
     sh_sub.add_parser("clear-cache", help="clear the L2 Jev prompt-shim SQLite cache")
+    mem = sub.add_parser("memory", help="shared local SQLite + FTS5 knowledge graph memory (L0/L1/L2)")
+    mem_sub = mem.add_subparsers(dest="mem_cmd", required=True)
+    m_st = mem_sub.add_parser("stats", help="show entity, relation, and observation counts")
+    m_st.add_argument("--json", action="store_true")
+    m_se = mem_sub.add_parser("search", help="L0 compact entity search")
+    m_se.add_argument("query", nargs="?", default="")
+    m_se.add_argument("--scope", default=None)
+    m_se.add_argument("--type", dest="entity_type", default=None)
+    m_se.add_argument("--limit", type=int, default=10)
+    m_se.add_argument("--json", action="store_true")
+    m_ov = mem_sub.add_parser("overview", help="L1 entity overview (1-hop relations + top facts)")
+    m_ov.add_argument("entity_id")
+    m_ov.add_argument("--json", action="store_true")
+    m_tr = mem_sub.add_parser("traverse", help="L2 multi-hop graph traversal (1..3 hops)")
+    m_tr.add_argument("entity_id")
+    m_tr.add_argument("--depth", type=int, default=2)
+    m_tr.add_argument("--direction", choices=["out", "in", "both"], default="both")
+    m_tr.add_argument("--json", action="store_true")
+    m_pr = mem_sub.add_parser("prune", help="archive stale unreferenced entities")
+    m_pr.add_argument("--stale-days", type=int, default=90)
+    m_pr.add_argument("--dry-run", action="store_true")
+    m_pr.add_argument("--json", action="store_true")
+    m_im = mem_sub.add_parser("import", help="one-way import of local host markdown memory notes")
+    m_im.add_argument("--from", dest="src", choices=["claude", "hermes"], required=True)
+    m_im.add_argument("--dir", dest="src_dir", default=None)
+    m_im.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
     cfg = config.load()
     if args.cmd == "ingest":
@@ -479,10 +511,67 @@ def main(argv=None):
                                      corpus=Path(args.corpus) if args.corpus else None)
             print(json.dumps(res, indent=2, default=str) if args.json else shim_review.render_text(res))
             return 0
+        if args.shim_cmd == "verify":
+            from . import shim_review
+            rules = prompt_shim.load_rules(rpath)
+            res = shim_review.coverage_audit(rules, corpus_path=Path(args.corpus) if args.corpus else None)
+            if args.json:
+                print(json.dumps(res, indent=2, default=str))
+            else:
+                status = "OK" if res["ok"] else "FAIL"
+                print(
+                    f"shim verify: {status} (intents={res['enabled_intents']} practices={res['enabled_practices']} "
+                    f"missing_pos={res['missing_corpus_pos']} missing_neg={res['missing_corpus_neg']} "
+                    f"orphans={res['orphan_practices']} cwd_fail={res['cwd_failures']} "
+                    f"ponytail_fail={res['ponytail_failures']} host_fail={res['host_adapter_failures']})"
+                )
+            return 0 if res["ok"] else 1
+        if args.shim_cmd == "utilization":
+            from . import shim_review
+            res = shim_review.utilization(cfg, days=args.days)
+            print(json.dumps(res, indent=2, default=str) if args.json else shim_review.render_utilization(res))
+            return 0
         if args.shim_cmd == "clear-cache":
             res = prompt_shim.clear_cache()
             print(f"cleared {res['removed']} rows from {res['path']}")
             return 0
+    elif args.cmd == "memory":
+        from . import memory as mem_mod
+        g = mem_mod.MemoryGraph()
+        if args.mem_cmd == "stats":
+            res = g.stats()
+            print(json.dumps(res, indent=2) if args.json else f"memory ({res['db_path']}): entities={res['entities']} relations={res['relations']} observations={res['observations']} superseded={res['superseded_observations']}")
+        elif args.mem_cmd == "search":
+            res = g.search(args.query, scope=args.scope, entity_type=args.entity_type, limit=args.limit)
+            if args.json:
+                print(json.dumps(res, indent=2))
+            else:
+                for r in res:
+                    print(f"[{r['type']}] {r['id']}  {r['name']} — {r['summary']} (rels={r['rel_count']}, obs={r['obs_count']})")
+                if not res:
+                    print("(no matches)")
+        elif args.mem_cmd == "overview":
+            try:
+                res = g.overview(args.entity_id)
+            except KeyError as e:
+                print(f"error: {e.args[0]}", file=sys.stderr)
+                return 1
+            print(json.dumps(res, indent=2))
+        elif args.mem_cmd == "traverse":
+            try:
+                res = g.traverse(args.entity_id, depth=args.depth, direction=args.direction)
+            except KeyError as e:
+                print(f"error: {e.args[0]}", file=sys.stderr)
+                return 1
+            print(json.dumps(res, indent=2))
+        elif args.mem_cmd == "prune":
+            res = g.prune(stale_days=args.stale_days, dry_run=args.dry_run)
+            print(json.dumps(res, indent=2))
+        elif args.mem_cmd == "import":
+            default_dir = Path.home() / (".claude/projects" if args.src == "claude" else ".hermes/memories")
+            res = g.import_markdown_dir(Path(args.src_dir) if args.src_dir else default_dir, source_host=args.src)
+            print(json.dumps(res, indent=2))
+        return 0
     elif args.cmd == "doctor":
         if args.install_skill:
             print(harness.install(cfg))
