@@ -4,6 +4,8 @@ Blocks: recursive rm of /, ~, $HOME, ., .. or system dirs; force-push/delete of 
 protected branch or over uncommitted work; reading or exfiltrating .env files; chmod -R 777 /; mkfs; dd of=/dev/<disk>.
 Fail-open: empty/garbage stdin, a non-shell tool, or any internal error exits 0. WSL_T3_GUARD_DISABLE=1 turns the guard off.
 Extra protected branches: WSL_T3_PROTECTED_BRANCHES=develop,release. Confirm a dirty-tree reset/clean with WSL_T3_ALLOW_DESTRUCTIVE=1."""
+import fnmatch
+import glob
 import json
 import os
 import re
@@ -21,7 +23,10 @@ WRAPPER_ARG_FLAGS = {"sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 SYSTEM_DIRS = {"/bin", "/boot", "/dev", "/etc", "/home", "/lib", "/lib32", "/lib64", "/mnt", "/opt", "/proc", "/root", "/sbin",
                "/srv", "/sys", "/usr", "/var", "/Users", "/System", "/Library", ".*"}
-SECRET_READERS = {"cat", "head", "tail", "less", "more", "bat", "batcat", "tac", "nl", "od", "xxd", "hexdump", "strings", "base64"}
+SECRET_READERS = {"cat", "head", "tail", "less", "more", "bat", "batcat", "tac", "nl", "od", "xxd", "hexdump", "strings", "base64",
+                  "grep", "egrep", "fgrep", "rg", "sed", "awk", "cut", "sort"}
+PATTERN_FIRST = {"grep", "egrep", "fgrep", "rg"}  # first bare word is the search pattern, not a file, unless -e/-f given
+GLOB_CHARS = re.compile(r"[*?\[]")
 EXFIL = {"curl", "wget", "nc", "ncat", "scp", "rsync", "sftp", "ftp"}
 SAFE_ENV_SUFFIX = {"example", "sample", "template", "tpl", "dist", "defaults"}
 SAFE_DEV = {"/dev/null", "/dev/zero", "/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/random", "/dev/urandom"}
@@ -217,9 +222,32 @@ def _is_env_file(tok):
     return bool(m) and m.group(1).rsplit(".", 1)[-1] not in SAFE_ENV_SUFFIX
 
 
-def check_secrets(name, args):
+def _glob_hits_env(tok, cwd):
+    """True when a glob token (`.env*`, `conf/.env.*`) would expand to a secret .env file: either a pattern on a dotfile
+    can match `.env`/`.env.local` (checked by name, so it holds even with no file on disk), or a real file in cwd matches."""
+    if not GLOB_CHARS.search(tok):
+        return False
+    base = tok.rsplit("/", 1)[-1]
+    if base.startswith("."):
+        for cand in (".env", ".env.local"):
+            if fnmatch.fnmatchcase(cand, base) and _is_env_file(cand):
+                return True
+    try:
+        hits = glob.glob(os.path.join(glob.escape(cwd or "."), tok))
+    except Exception:
+        return False
+    return any(_is_env_file(os.path.basename(h)) for h in hits)
+
+
+def _explicit_pattern(args):
+    return any(a in ("-e", "-f", "--regexp", "--file") or a.startswith(("--regexp=", "--file="))
+               or re.fullmatch(r"-[A-Za-z]*[ef][A-Za-z]*", a) for a in args)
+
+
+def check_secrets(name, args, cwd=None):
     if name not in SECRET_READERS and name not in EXFIL:
         return None
+    pending_pattern = name in PATTERN_FIRST and not _explicit_pattern(args)
     skip = False
     for a in args:
         if skip:
@@ -230,7 +258,10 @@ def check_secrets(name, args):
             continue
         if a.startswith(">"):
             continue
-        if _is_env_file(a):
+        if pending_pattern and not a.startswith("-"):
+            pending_pattern = False
+            continue
+        if _is_env_file(a) or _glob_hits_env(a, cwd):
             verb = "exfiltrating" if name in EXFIL else "reading"
             return (f"{verb} a .env secrets file ({a!r}) via {name}",
                     "Never print or send .env contents; reference variable names, or read .env.example instead.")
@@ -293,7 +324,7 @@ def check_segment(seg, cwd, depth):
         tgt = a if re.fullmatch(r"\d*>>?|&>>?", prev) else re.sub(r"^(?:\d*>>?|&>>?)", "", a) if re.match(r"^(?:\d*|&)>", a) else ""
         if tgt and DISK.match(tgt):
             return ("redirecting output onto a raw disk device", "Write to a regular file instead.")
-    return check_secrets(name, args)
+    return check_secrets(name, args, cwd)
 
 
 def _tokens(cmd):
