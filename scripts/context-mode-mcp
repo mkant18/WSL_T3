@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# context-mode MCP launcher for the wsl_t3 pinned pilot (v2.2.14, bundle 714a05e).
+# Clean environment (env -i): only the allowlisted variables reach the server.
+set -eu
+
+BUNDLE="${CONTEXT_MODE_BUNDLE_DIR:-$HOME/.local/share/wsl_t3/plugins/context-mode/714a05e}"
+CONTEXT_MODE_DATA_DIR="${CONTEXT_MODE_DATA_DIR:-$HOME/.local/state/wsl_t3/context-mode-pilot}"
+mkdir -p "$CONTEXT_MODE_DATA_DIR"
+chmod 700 "$CONTEXT_MODE_DATA_DIR"
+
+exec env -i PATH="$PATH" HOME="$HOME" USER="${USER:-$(id -un)}" LANG="${LANG:-C.UTF-8}" \
+  CONTEXT_MODE_DATA_DIR="$CONTEXT_MODE_DATA_DIR" CONTEXT_MODE_REQUIRE_SECURITY=1 \
+  node "$BUNDLE/server.mjs" --agent claude-code

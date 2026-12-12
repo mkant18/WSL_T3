@@ -1,5 +1,7 @@
 """wsl-t3 doctor: verifies local deps, env, Notion connectivity, harness symlinks."""
+import hashlib
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -8,6 +10,8 @@ from pathlib import Path
 
 from . import harness, judge, profiles, telemetry, tokens
 from .store import Store
+
+CONTEXT_MODE_PIN = "714a05e"
 
 
 def _which(c):
@@ -20,6 +24,124 @@ def _run(cmd, t=25):
         return r.returncode, (r.stdout + r.stderr).strip()
     except Exception as e:
         return 99, str(e)
+
+
+# ---- context-mode pilot plugin (offline: local files only) ----
+
+def _cm_bundle_dir() -> Path:
+    # Same resolution as scripts/context-mode-mcp and the hook wrapper.
+    env = os.environ.get("CONTEXT_MODE_BUNDLE_DIR")
+    return Path(env) if env else Path.home() / ".local/share/wsl_t3/plugins/context-mode" / CONTEXT_MODE_PIN
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _cm_lock_pairs(lock: dict) -> list:
+    """(relpath, sha256) from lock["bundle_hashes"]: either {path: sha} or [{"path": ..., "sha256": ...}]."""
+    bh = lock.get("bundle_hashes") or {}
+    if isinstance(bh, dict):
+        return [(str(k), str(v).lower()) for k, v in bh.items()]
+    if isinstance(bh, list):
+        return [(str(e["path"]), str(e["sha256"]).lower()) for e in bh
+                if isinstance(e, dict) and "path" in e and "sha256" in e]
+    return []
+
+
+def _cm_sha256sums(path: Path) -> list:
+    """(relpath, sha256) from a sha256sum-format file: '<hex>  <relpath>' per line."""
+    pairs = []
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            raise ValueError(f"bad SHA256SUMS line: {line[:60]}")
+        pairs.append((parts[1].strip().lstrip("*"), parts[0].lower()))
+    return pairs
+
+
+def _cm_drift(bundle: Path, pairs: list) -> list:
+    root = bundle.resolve()
+    drift = []
+    for rel, want in pairs:
+        try:
+            p = (bundle / rel).resolve()
+            p.relative_to(root)
+        except (ValueError, OSError, RuntimeError):
+            drift.append(f"{rel} outside bundle")
+            continue
+        if not p.is_file():
+            drift.append(f"{rel} missing")
+        elif _sha256(p) != want:
+            drift.append(f"{rel} hash drift")
+    return drift
+
+
+def _cm_unmanaged_dupes(base: Path, max_depth: int = 6, max_hits: int = 5) -> list:
+    """Directories named context-mode under ~/.claude/plugins (the managed bundle lives outside it)."""
+    hits = []
+    if not base.is_dir():
+        return hits
+    base_len = len(base.parts)
+    for dp, dns, _ in os.walk(base):
+        depth = len(Path(dp).parts) - base_len
+        for d in dns:
+            if d == "context-mode":
+                hits.append(os.path.join(dp, d))
+        dns[:] = [d for d in dns if d != "context-mode" and depth < max_depth]
+        if len(hits) >= max_hits:
+            break
+    return hits
+
+
+def _context_mode_check(cfg):
+    """Returns (status, detail); status is 'ok', 'warn' or 'fail'."""
+    lock_path = cfg["root"] / "harness/plugins/context-mode.lock.json"
+    lock = {}
+    if lock_path.exists():
+        try:
+            lock = json.loads(lock_path.read_text())
+            if not isinstance(lock, dict):
+                raise ValueError("not a JSON object")
+        except (OSError, ValueError) as e:
+            return "fail", f"lock unreadable: {str(e)[:100]}"
+
+    problems = []
+    dupes = _cm_unmanaged_dupes(Path.home() / ".claude/plugins")
+    if dupes:
+        problems.append(f"unmanaged context-mode duplicate(s): {', '.join(dupes[:3])}")
+
+    bundle = _cm_bundle_dir()
+    if not bundle.is_dir():
+        if problems:
+            return "fail", "; ".join(problems)[:200]
+        return "warn", f"{CONTEXT_MODE_PIN} not materialized ({bundle})"
+
+    pairs = _cm_lock_pairs(lock)
+    sums = bundle / "SHA256SUMS"
+    try:
+        if sums.is_file():
+            pairs += _cm_sha256sums(sums)
+    except (OSError, ValueError) as e:
+        problems.append(f"SHA256SUMS unreadable: {str(e)[:80]}")
+    pairs = list(dict.fromkeys(pairs))  # same file may be listed by both sources
+    if not pairs:
+        problems.append("no SHA256SUMS or lock bundle_hashes to verify against")
+    else:
+        drift = _cm_drift(bundle, pairs)
+        if drift:
+            problems.append(f"{len(drift)} bundle file(s) drifted: {', '.join(drift[:3])}")
+
+    if problems:
+        return "fail", "; ".join(problems)[:200]
+    return "ok", f"{CONTEXT_MODE_PIN} verified ({len(pairs)} hashes), no unmanaged duplicates"
 
 
 def checks(cfg, offline=False):
@@ -66,7 +188,12 @@ def checks(cfg, offline=False):
     for k in ("projects_root", "skill_index", "claude_dir", "t3_dir"):
         add(f"path {k}", p[k].exists(), str(p[k]), warn=(k == "t3_dir"))
     out += harness.status(cfg)
-    want = (cfg.get("telemetry") or {}).get("embedder", "auto")
+    try:
+        cm_status, cm_detail = _context_mode_check(cfg)
+    except Exception as e:  # the check itself must not crash doctor
+        cm_status, cm_detail = "fail", f"check error: {str(e)[:100]}"
+    add("plugin context-mode", cm_status == "ok", cm_detail, warn=(cm_status == "warn"))
+    want =(cfg.get("telemetry") or {}).get("embedder", "auto")
     have_fe = importlib.util.find_spec("fastembed") is not None  # find_spec: importing loads onnxruntime
     if have_fe:
         add("telemetry embedder", True, f"fastembed (onnx), configured={want}")
