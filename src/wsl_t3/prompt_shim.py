@@ -571,16 +571,16 @@ def pack_practices(intents: list[str], active_practices: list[dict[str, Any]], m
     """Priority-ordered whole-practice packing.
 
     Practices are tried in (-priority, original order) order; each is kept whole only if the rendered block still
-    fits max_tokens. A practice that does not fit is dropped entirely, never cut mid-sentence. The returned list is
-    in the same priority order used for rendering.
+    fits max_tokens. A practice that does not fit is dropped entirely, never cut mid-sentence. Kept practices are
+    returned in their original order so intent YAML ordering stays stable.
     """
-    ordered = sorted(active_practices, key=lambda p: -int(p.get("priority", 50)))  # sort is stable
-    chosen: list[dict[str, Any]] = []
-    for p in ordered:
-        candidate = chosen + [p]
+    order = sorted(range(len(active_practices)), key=lambda i: -int(active_practices[i].get("priority", 50)))
+    kept: set[int] = set()
+    for idx in order:
+        candidate = [p for i, p in enumerate(active_practices) if i in kept or i == idx]
         if tokmod.count(_render_block(intents, candidate)) <= max_tokens:
-            chosen = candidate
-    return chosen
+            kept.add(idx)
+    return [p for i, p in enumerate(active_practices) if i in kept]
 
 
 def render_injection(intents: list[str], active_practices: list[dict[str, Any]], max_tokens: int) -> str:

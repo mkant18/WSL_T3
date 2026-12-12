@@ -84,7 +84,11 @@ def test_priority_ties_keep_original_order_and_default_priority_is_50(tmp_path):
     b = {"id": "b", "priority": 50, "title": "B", "instruction": "Second."}
     c = {"id": "c", "priority": 70, "title": "C", "instruction": "Third."}
     packed = prompt_shim.pack_practices(intents, [a, b, c], 10**6)
-    assert [p["id"] for p in packed] == ["c", "a", "b"]
+    assert [p["id"] for p in packed] == ["a", "b", "c"]
+    # Under a tight budget that fits only 2 practices, higher-priority c and earlier tie a win over b.
+    two_cap = tokens.count(prompt_shim._render_block(intents, [a, c]))
+    packed_tight = prompt_shim.pack_practices(intents, [a, b, c], two_cap)
+    assert [p["id"] for p in packed_tight] == ["a", "c"]
 
     rpath = tmp_path / "prompt_practices.yaml"
     shutil.copy2(prompt_shim.DEFAULT_RULES_PATH, rpath)
@@ -98,7 +102,7 @@ def test_evaluate_active_practices_match_rendered_after_budget_packing():
     rules = copy.deepcopy(prompt_shim.load_rules())
     prompt = "Create a prompt for triaging GitHub issues"
     full = prompt_shim.evaluate(prompt, rules=rules, offline=True)
-    assert full["active_practices"] == ["lauren_tan_verification", "delusional_amplifier"]
+    assert full["active_practices"] == ["delusional_amplifier", "lauren_tan_verification"]
 
     # Budget that fits only the top-priority practice.
     top_only = prompt_shim.render_injection(full["intents"], [rules["practices"]["lauren_tan_verification"] | {"id": "lauren_tan_verification"}], 10**6)
