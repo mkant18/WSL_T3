@@ -412,3 +412,128 @@ def test_user_correction_precision_guards():
     assert not hit("Please implement:\n<pasted_content id=\"a\">\nthe E5 claim is wrong")  # unclosed paste
     assert not hit("fix ids\n<assistant_citations>my earlier wrong claim</assistant_citations>")
     assert not hit("This is the spec. " + "wrong " * 400)  # long prompt, not a reaction
+
+
+# ---- redaction: no bound may open a leak, and every pass is linear (regression tests for bd3b8c9) ----
+
+def _pem(body_chars, eol="\n", indent="", kind="PRIVATE KEY", extra_head="", blank_in_body=False, short_last=False):
+    lines = [indent + "A1b2C3d4" * 8 for _ in range(max(1, body_chars // 64))]
+    if short_last:
+        lines.append(indent + "xyz=")
+    if blank_in_body:
+        lines.insert(len(lines) // 2, "")
+    head = f"-----BEGIN {kind}-----{eol}{extra_head}"
+    return head + eol.join(lines) + f"{eol}-----END {kind}-----"
+
+
+@pytest.mark.parametrize("body_chars", [640, 9_000, 13_444, 200_000])
+@pytest.mark.parametrize("variant", [
+    {}, {"eol": "\r\n"}, {"indent": "    "}, {"blank_in_body": True}, {"short_last": True},
+    {"extra_head": "Proc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123456789ABCDEF\n\n"},
+    {"kind": "RSA PRIVATE KEY", "eol": "\r\n", "short_last": True},
+])
+def test_private_key_fully_redacted_at_any_size_and_format(body_chars, variant):
+    out = telemetry.redact_secrets("before\n" + _pem(body_chars, **variant) + "\nafter")
+    assert out == "before\n[REDACTED_KEY]\nafter", out[:200]
+
+
+def test_private_key_stray_end_and_nested_begin():
+    r = telemetry.redact_secrets
+    assert "A1b2C3d4" not in r("-----END PRIVATE KEY-----\n" + _pem(30_000))
+    assert r("x " + _pem(640) + " y " + _pem(640) + " z") == "x [REDACTED_KEY] y [REDACTED_KEY] z"
+    # a BEGIN nested before the first END is swallowed with its block (same as the unbounded regex)
+    assert r("-----BEGIN PRIVATE KEY-----\nAAAA\n" + _pem(640)) == "[REDACTED_KEY]"
+    # END-less (truncated) key: header plus LF/CRLF/indented base64 lines still go
+    for eol in ("\n", "\r\n"):
+        t = "-----BEGIN PRIVATE KEY-----" + eol + ("  " + "A1b2C3d4" * 8 + eol) * 5 + "tail"
+        assert r(t) == "[REDACTED_KEY]tail"
+
+
+@pytest.mark.parametrize("n", [41, 60, 61, 100, 500])
+def test_long_secret_names_still_redacted(n):
+    r = telemetry.redact_secrets
+    name = "a" * n
+    assert "SECRETVAL1234" not in r(f"--{name}-token SECRETVAL1234")
+    assert "SECRETVAL1234" not in r(f"--{name}_api-key=SECRETVAL1234")
+    assert "SECRETVAL1234" not in r(f"--{name}-password 'SECRETVAL1234'")
+    assert "SECRETVAL1234" not in r(f"{name}_TOKEN=SECRETVAL1234")
+    assert "SECRETVAL1234" not in r(f'{{"{name}_secret": "SECRETVAL1234"}}')
+    assert "SECRETVAL1234" not in r(f"{name}.access_key: SECRETVAL1234")
+
+
+def test_flag_redaction_semantics_unchanged():
+    r = telemetry.redact_secrets
+    # secret word with a non-flag prefix or no `--` is a flag false-positive, not redacted
+    for keep in ("--max-tokens 3000", "--token-count 5", "--tokenizer fast", "-token abc", "token abc", "--passwords list"):
+        assert r(keep) == keep, keep
+    # a non-flag occurrence must not swallow a real flag that follows it
+    assert "SECRETVAL1234" not in r("token --token SECRETVAL1234")
+    assert "SECRETVAL1234" not in r("x --api-key SECRETVAL1234 --token SECRETVAL1234")
+    assert r("--token=abc --max-tokens 3") == "--token=[REDACTED] --max-tokens 3"
+
+
+def test_redaction_tail_beyond_cap_is_dropped_not_kept(monkeypatch):
+    monkeypatch.setattr(telemetry, "_REDACT_MAX_CHARS", 5000)
+    out = telemetry.redact_secrets("token=SECRETVAL1234\n" + "x\n" * 5000 + "--api-key TAILSECRET99\n" + "y" * 100)
+    assert "SECRETVAL1234" not in out and "TAILSECRET99" not in out
+    assert out.endswith("[TRUNCATED]") and len(out) < 5100
+
+
+_LINEAR_SNIPPET = r'''
+import sys, time
+from wsl_t3 import telemetry
+N = 1_000_000
+b = "-----BEGIN PRIVATE KEY-----\n"
+cases = {
+    "dash_word": "--" + "a-" * (N // 2), "dashes": "-" * N, "word_dash": "--" + "word-" * (N // 5),
+    "sk_dash": "sk-" + "a-" * (N // 2), "key_then_dash": "a-" * (N // 2) + "token=",
+    "begin_many_one_end": b * (N // 28) + "-----END PRIVATE KEY-----",
+    "end_then_begin_many": "-----END PRIVATE KEY-----" + b * (N // 28),
+    "begin_crlf_noend": ("-----BEGIN PRIVATE KEY-----\r\n" + "A" * 64 + "\r\n") * (N // 96),
+    "token_eq": "token=a " * (N // 8), "quoted_token": '"token": "' * (N // 10),
+    "flag_runs": "--token " * (N // 8), "nonflag_then_flags": "token " + "--token " * (N // 8),
+    "spaces": "token" + " " * N, "nested_key": "KEY=" * (N // 4), "alpha": "a" * N,
+}
+bad = []
+for k, v in cases.items():
+    t0 = time.perf_counter(); telemetry.redact_secrets(v); d = time.perf_counter() - t0
+    if d > 1.5: bad.append(f"redact_secrets {k}: {d:.2f}s")
+small = {
+    "pasted_openers": "<pasted_content>" * 100000, "pasted_noattr_end": "<pasted_content " * 60000,
+    "wrapper_openers": "<system-reminder>" * 60000, "command_openers": "<command-name>" * 70000,
+    "agents_openers": "# AGENTS.md instructions for x\n" * 30000,
+}
+for k, v in small.items():
+    t0 = time.perf_counter()
+    telemetry._correction_text(v)
+    telemetry._strip_patterns(v, telemetry._CLAUDE_WRAPPER_RES)
+    telemetry._strip_patterns(v, telemetry._CODEX_WRAPPER_RES)
+    d = time.perf_counter() - t0
+    if d > 1.5: bad.append(f"strip {k}: {d:.2f}s")
+t0 = time.perf_counter(); telemetry._HUMAN_SHIP_INTENT_RE.search("great " + "open " * 100000 + "create " * 100000)
+d = time.perf_counter() - t0
+if d > 1.5: bad.append(f"ship_intent: {d:.2f}s")
+print("\n".join(bad)); sys.exit(1 if bad else 0)
+'''
+
+
+def test_redaction_and_stripping_linear_on_1mb_adversarial_input():
+    """Every regex pass on the tool-result / human-message path stays linear on adversarial 1MB inputs."""
+    proc = subprocess.run(
+        [sys.executable, "-I", "-c", _LINEAR_SNIPPET],
+        capture_output=True, text=True, timeout=120,
+        env={**os.environ, "PYTHONPATH": str(SRC / "src")},
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_block_strippers_match_lazy_regex_semantics():
+    p = telemetry._PASTED_CONTENT_RE
+    assert p.sub(" ", "a <pasted_content id='x'>one</pasted_content> b <pasted_content>two</pasted_content> c") == "a   b   c"
+    assert p.sub(" ", "a <pasted_content>unclosed") == "a <pasted_content>unclosed"
+    assert p.sub(" ", "<pasted_content>1</pasted_content> <pasted_content>unclosed") == "  <pasted_content>unclosed"
+    assert telemetry._strip_patterns("hi <system-reminder>x</system-reminder> there <system-reminder>open", telemetry._CLAUDE_WRAPPER_RES) \
+        == "hi  there <system-reminder>open"
+    assert telemetry._HUMAN_SHIP_INTENT_RE.search("great, please open a PR now")
+    assert telemetry._HUMAN_SHIP_INTENT_RE.search("lgtm commit it")
+    assert not telemetry._HUMAN_SHIP_INTENT_RE.search("great, nothing else to do")
