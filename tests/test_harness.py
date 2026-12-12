@@ -95,12 +95,15 @@ def test_hook_merge_status_without_manifest(sb):
     # nothing installed at all -> warn
     assert hook_rows()[0].split()[0] == "warn"
 
-    # legacy state: old-form telemetry hook + current web-fallback hook, no manifest -> ok
+    # legacy state: old-form telemetry hook + current web-fallback + prompt-shim hooks, no manifest -> ok
     settings.write_text(json.dumps({"hooks": {
         "SessionEnd": [{"hooks": [{"type": "command",
                                    "command": "python3 -m wsl_t3.cli log sync --quiet || true"}]}],
         "PostToolUse": [{"matcher": "WebFetch|WebSearch",
                          "hooks": [{"type": "command", "command": "python3 ~/.local/bin/web_fallback.py"}]}],
+        "UserPromptSubmit": [{"matcher": "",
+                              "hooks": [{"type": "command",
+                                         "command": f'[ -x "{sb.repo}/.venv/bin/python" ] && "{sb.repo}/.venv/bin/python" -I -m wsl_t3.prompt_shim --host claude || true'}]}],
     }}))
     assert hook_rows()[0].split()[0] == "ok"
 

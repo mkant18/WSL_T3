@@ -81,12 +81,22 @@ def load():
     _load_env()
     cfg = yaml.safe_load((ROOT / "config.yaml").read_text())
     p = cfg["paths"]
+    for k, default in (
+        ("codex_hooks", "~/.codex/hooks.json"),
+        ("antigravity_hooks", "~/.gemini/config/hooks.json"),
+        ("pi_extensions_dir", "~/.pi/agent/extensions"),
+        ("hermes_config", "~/.hermes/config.yaml"),
+        ("prompt_practices", "harness/prompt_practices.yaml"),
+    ):
+        p.setdefault(k, default)
     for k, v in list(p.items()):
         if k == "skill_hosts" or isinstance(v, list):
             p[k] = [Path(x).expanduser() for x in v]
         else:
             q = Path(v).expanduser()
             p[k] = q if q.is_absolute() else ROOT / q
+    if os.environ.get("WSL_T3_SHIM_RULES"):
+        p["prompt_practices"] = Path(os.environ["WSL_T3_SHIM_RULES"]).expanduser()
     if os.environ.get("WSL_T3_PROJECTS_ROOT"):
         p["projects_root"] = Path(os.environ["WSL_T3_PROJECTS_ROOT"])
     if os.environ.get("WSL_T3_STATE_DIR"):

@@ -1,0 +1,11 @@
+{
+  "wsl-t3-prompt-shim": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "[ -x \"{root}/.venv/bin/python\" ] && \"{root}/.venv/bin/python\" -I -m wsl_t3.prompt_shim --host antigravity || echo '{}'",
+        "timeout": 3
+      }
+    ]
+  }
+}

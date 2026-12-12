@@ -1,0 +1,736 @@
+"""Prompt Best-Practices Shim: Layer-1 deterministic YAML rules + Layer-2 Jev semantic classifier.
+
+Runs as a fast pre-turn hook across Claude Code, Codex, Antigravity, Pi, and Hermes.
+- Layer 0: trivial-turn & global opt-out short-circuit (0 tokens, <1 ms).
+- Layer 1: editable YAML regex/phrase rules (0 tokens, <15 ms).
+- Layer 2: Jev single-round-trip `noul` semantic classifier (fallback by default, or augment),
+  with L2 SQLite caching, tight timeout/spend guardrails, and strict fail-open behavior.
+- Contradiction filter: per-practice opt_out_patterns strip contradicted practices locally,
+  plus model-level override framing ensures explicit user intent always wins.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from . import tokens as tokmod
+
+ROOT = Path(os.environ.get("WSL_T3_HOME") or Path(__file__).resolve().parents[2])
+DEFAULT_RULES_PATH = ROOT / "harness" / "prompt_practices.yaml"
+DEFAULT_CACHE_PATH = Path.home() / ".agents" / "cache" / "prompt-shim-cache.sqlite3"
+DEFAULT_AUTH_PATH = Path.home() / ".pi" / "agent" / "auth.json"
+DEFAULT_JEV_ENDPOINT = "https://openrouter.ai/api/alpha/decisions"
+DEFAULT_JEV_MODEL = "~typesafe/jev-latest"
+MAX_PROMPT_CHARS = 2000
+L2_MAX_ROWS = 2000
+
+_COST_LOCK = threading.Lock()
+_PROCESS_COST = {"usd": 0.0}
+
+# Trivial acknowledgements & short greetings (zero requests, zero injected tokens).
+_ACK = frozenset("""
+yes yeah yep yup no nope nah ok okay k sure certainly definitely absolutely thanks ta cheers
+cool nice great perfect lovely brilliant awesome excellent gotcha understood right correct
+exactly agreed fine good indeed alright please nvm hi hey hello yo hiya morning afternoon
+evening night bye later cya lol haha hmm hm huh oh ah sorry np works worked working ready
+done thats its and but so well then too also stop wait continue proceed next onward onwards go
+""".split())
+
+_PHRASES = frozenset(
+    tuple(w for w in re.split(r"[\W_]+", p) if w)
+    for p in (
+        "go ahead", "please do", "got it", "thank you", "thanks again", "never mind",
+        "no worries", "no problem", "of course", "all done", "all set", "all good",
+        "all right", "my bad", "hold on", "that worked", "it worked", "looks good",
+        "ship it", "carry on", "keep going", "go on", "continue please",
+    )
+)
+_LONGEST_PHRASE = max(len(p) for p in _PHRASES)
+
+
+def rules_path(cfg: dict | None = None) -> Path:
+    env = os.environ.get("WSL_T3_SHIM_RULES")
+    if env:
+        return Path(env).expanduser()
+    if cfg and cfg.get("paths", {}).get("prompt_practices"):
+        return Path(cfg["paths"]["prompt_practices"])
+    return DEFAULT_RULES_PATH
+
+
+def cache_path() -> Path:
+    env = os.environ.get("WSL_T3_SHIM_CACHE_PATH")
+    return Path(env).expanduser() if env else DEFAULT_CACHE_PATH
+
+
+def _offline() -> bool:
+    for var in ("WSL_T3_SHIM_OFFLINE", "SKILLROUTE_OFFLINE"):
+        v = os.environ.get(var, "").strip().lower()
+        if v in ("1", "true", "yes", "on"):
+            return True
+    return False
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
+
+
+def _compile_list(patterns: list[str] | None, label: str) -> list[re.Pattern]:
+    out = []
+    for p in patterns or []:
+        try:
+            out.append(re.compile(p, re.I))
+        except re.error as e:
+            raise ValueError(f"invalid regex in {label}: {p!r} ({e})") from e
+    return out
+
+
+def load_rules(path: Path | None = None) -> dict[str, Any]:
+    """Load, validate, and compile harness/prompt_practices.yaml."""
+    p = Path(path) if path else rules_path()
+    raw_text = p.read_text(encoding="utf-8")
+    data = yaml.safe_load(raw_text)
+    if not isinstance(data, dict):
+        raise ValueError(f"{p}: expected YAML mapping at root")
+    settings = data.get("settings") or {}
+    if not isinstance(settings, dict):
+        raise ValueError(f"{p}: 'settings' must be a mapping")
+    jev = settings.get("jev") or {}
+    if not isinstance(jev, dict):
+        raise ValueError(f"{p}: 'settings.jev' must be a mapping")
+    practices_raw = data.get("practices") or {}
+    intents_raw = data.get("intents") or {}
+    if not isinstance(practices_raw, dict) or not isinstance(intents_raw, dict):
+        raise ValueError(f"{p}: 'practices' and 'intents' must be mappings")
+
+    practices: dict[str, dict[str, Any]] = {}
+    for pid, spec in practices_raw.items():
+        if not isinstance(spec, dict):
+            raise ValueError(f"{p}: practice {pid!r} must be a mapping")
+        practices[pid] = {
+            "id": pid,
+            "enabled": bool(spec.get("enabled", True)),
+            "title": str(spec.get("title") or pid),
+            "instruction": str(spec.get("instruction") or "").strip(),
+            "opt_out_re": _compile_list(spec.get("opt_out_patterns"), f"practices.{pid}.opt_out_patterns"),
+            "opt_out_patterns": list(spec.get("opt_out_patterns") or []),
+        }
+
+    intents: dict[str, dict[str, Any]] = {}
+    for iid, spec in intents_raw.items():
+        if not isinstance(spec, dict):
+            raise ValueError(f"{p}: intent {iid!r} must be a mapping")
+        pids = list(spec.get("practices") or [])
+        unknown = [pid for pid in pids if pid not in practices]
+        if unknown:
+            raise ValueError(f"{p}: intent {iid!r} references unknown practice(s): {unknown}")
+        intents[iid] = {
+            "id": iid,
+            "enabled": bool(spec.get("enabled", True)),
+            "description": str(spec.get("description") or iid).strip(),
+            "match_re": _compile_list(spec.get("match_patterns"), f"intents.{iid}.match_patterns"),
+            "exclude_re": _compile_list(spec.get("exclude_patterns"), f"intents.{iid}.exclude_patterns"),
+            "practices": pids,
+        }
+
+    return {
+        "path": str(p),
+        "hash": hashlib.sha256(raw_text.encode("utf-8")).hexdigest()[:16],
+        "max_injected_tokens": int(settings.get("max_injected_tokens", 250)),
+        "global_opt_out_re": _compile_list(settings.get("global_opt_out_patterns"), "settings.global_opt_out_patterns"),
+        "jev": {
+            "enabled": bool(jev.get("enabled", True)),
+            "mode": str(jev.get("mode", "fallback")).lower(),
+            "threshold": float(jev.get("threshold", 0.55)),
+            "timeout_ms": float(jev.get("timeout_ms", 1200)),
+            "max_usd": float(jev.get("max_usd", 0.02)),
+            "cache_ttl_sec": float(jev.get("cache_ttl_sec", 7200)),
+        },
+        "practices": practices,
+        "intents": intents,
+    }
+
+
+def looks_trivial(prompt: str) -> bool:
+    """True when prompt is empty, punctuation-only, or a short acknowledgement/greeting."""
+    text = (prompt or "").strip()
+    if not text or not any(c.isalnum() for c in text):
+        return True
+    if "?" in text or "\uff1f" in text or text.startswith("/"):
+        return False
+    words = [w for w in re.split(r"[\W_]+", text.lower()) if w]
+    if not words or len(words) > 6:
+        return False
+    pos = 0
+    while pos < len(words):
+        for size in range(min(_LONGEST_PHRASE, len(words) - pos), 1, -1):
+            if tuple(words[pos:pos + size]) in _PHRASES:
+                pos += size
+                break
+        else:
+            if words[pos] not in _ACK:
+                return False
+            pos += 1
+    return True
+
+
+def is_opted_out_globally(prompt: str, rules: dict[str, Any]) -> bool:
+    return any(rx.search(prompt) for rx in rules["global_opt_out_re"])
+
+
+def match_deterministic(prompt: str, rules: dict[str, Any]) -> list[str]:
+    """Layer 1: return enabled intent IDs whose match_patterns hit and exclude_patterns do not."""
+    hits: list[str] = []
+    for iid, intent in rules["intents"].items():
+        if not intent["enabled"]:
+            continue
+        if any(rx.search(prompt) for rx in intent["match_re"]):
+            if not any(rx.search(prompt) for rx in intent["exclude_re"]):
+                hits.append(iid)
+    return hits
+
+
+# ── Layer 2: Jev semantic classification + L2 SQLite cache ───────────────────
+
+def jev_api_key() -> str | None:
+    key = os.environ.get("JEV_API_KEY") or os.environ.get("OPENROUTER_API_KEY")
+    if key and key.strip():
+        return key.strip()
+    auth_file = Path(os.environ.get("WSL_T3_SHIM_AUTH_PATH") or DEFAULT_AUTH_PATH).expanduser()
+    try:
+        if auth_file.is_file():
+            data = json.loads(auth_file.read_text(encoding="utf-8"))
+            for section in ("openrouter", "jev"):
+                entry = data.get(section)
+                if isinstance(entry, dict):
+                    k = entry.get("access") or entry.get("key") or entry.get("apiKey") or entry.get("api_key")
+                    if isinstance(k, str) and k.strip():
+                        return k.strip()
+    except (OSError, ValueError, TypeError):
+        pass
+    return None
+
+
+def _l2_key(rules_hash: str, prompt: str) -> str:
+    clipped = (prompt or "").strip()[:MAX_PROMPT_CHARS]
+    return hashlib.sha256(f"{rules_hash}\n{clipped}".encode("utf-8")).hexdigest()
+
+
+def _l2_open(write: bool = False) -> sqlite3.Connection | None:
+    p = cache_path()
+    try:
+        if write:
+            p.parent.mkdir(parents=True, exist_ok=True)
+        elif not p.is_file():
+            return None
+        conn = sqlite3.connect(str(p), timeout=1.0)
+        conn.execute("PRAGMA busy_timeout = 1000")
+        if write:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS shim_cache ("
+                "key TEXT PRIMARY KEY, probs_json TEXT NOT NULL, ts REAL NOT NULL)"
+            )
+        return conn
+    except (sqlite3.Error, OSError):
+        return None
+
+
+def _l2_get(key: str, ttl_sec: float) -> dict[str, float] | None:
+    if ttl_sec <= 0:
+        return None
+    conn = _l2_open(write=False)
+    if conn is None:
+        return None
+    try:
+        row = conn.execute("SELECT probs_json, ts FROM shim_cache WHERE key = ?", (key,)).fetchone()
+        if not row:
+            return None
+        probs_json, ts = row
+        if time.time() - float(ts) > ttl_sec:
+            return None
+        parsed = json.loads(probs_json)
+        return {str(k): float(v) for k, v in parsed.items()} if isinstance(parsed, dict) else None
+    except (sqlite3.Error, ValueError, TypeError):
+        return None
+    finally:
+        conn.close()
+
+
+def _l2_put(key: str, probs: dict[str, float], ttl_sec: float) -> None:
+    if ttl_sec <= 0:
+        return
+    conn = _l2_open(write=True)
+    if conn is None:
+        return
+    try:
+        now = time.time()
+        with conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO shim_cache(key, probs_json, ts) VALUES (?, ?, ?)",
+                (key, json.dumps(probs), now),
+            )
+            conn.execute("DELETE FROM shim_cache WHERE ts < ?", (now - ttl_sec,))
+            count = conn.execute("SELECT COUNT(*) FROM shim_cache").fetchone()[0]
+            if count > L2_MAX_ROWS:
+                conn.execute(
+                    "DELETE FROM shim_cache WHERE key IN ("
+                    "SELECT key FROM shim_cache ORDER BY ts ASC LIMIT ?)",
+                    (count - L2_MAX_ROWS,),
+                )
+    except (sqlite3.Error, OSError):
+        pass
+    finally:
+        conn.close()
+
+
+def clear_cache() -> dict[str, Any]:
+    p = cache_path()
+    if not p.is_file():
+        return {"path": str(p), "removed": 0}
+    conn = _l2_open(write=True)
+    if conn is None:
+        return {"path": str(p), "removed": 0}
+    try:
+        with conn:
+            removed = int(conn.execute("SELECT COUNT(*) FROM shim_cache").fetchone()[0])
+            conn.execute("DELETE FROM shim_cache")
+        return {"path": str(p), "removed": removed}
+    except sqlite3.Error:
+        return {"path": str(p), "removed": 0}
+    finally:
+        conn.close()
+
+
+def cache_stats() -> dict[str, Any]:
+    p = cache_path()
+    if not p.is_file():
+        return {"path": str(p), "rows": 0}
+    conn = _l2_open(write=False)
+    if conn is None:
+        return {"path": str(p), "rows": 0}
+    try:
+        rows = int(conn.execute("SELECT COUNT(*) FROM shim_cache").fetchone()[0])
+        return {"path": str(p), "rows": rows}
+    except sqlite3.Error:
+        return {"path": str(p), "rows": 0}
+    finally:
+        conn.close()
+
+
+def _jev_request(prompt: str, intents: dict[str, dict[str, Any]], timeout_sec: float, api_key: str) -> tuple[dict[str, float], float]:
+    """Single batched Jev `noul` request classifying all enabled intents at once."""
+    endpoint = os.environ.get("JEV_ENDPOINT", DEFAULT_JEV_ENDPOINT)
+    model = os.environ.get("JEV_MODEL", DEFAULT_JEV_MODEL)
+    questions = {
+        iid: {
+            "type": "noul",
+            "instructions": f"Does this user prompt match the intent '{iid}'?",
+            "criteria": {
+                "true": intent["description"],
+                "false": f"The user prompt is not asking for {iid}.",
+            },
+        }
+        for iid, intent in intents.items()
+        if intent["enabled"]
+    }
+    body = json.dumps({
+        "model": model,
+        "state": {"prompt": (prompt or "").strip()[:MAX_PROMPT_CHARS]},
+        "questions": questions,
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        endpoint,
+        data=body,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=max(0.1, timeout_sec)) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+
+    # Jev returns {"answers": {iid: {"probabilities": {"true": p}}}}; also accept "decisions" or top-level
+    answers = data.get("answers") if isinstance(data.get("answers"), dict) else (
+        data.get("decisions") if isinstance(data.get("decisions"), dict) else data
+    )
+    probs: dict[str, float] = {}
+    for iid in questions:
+        ans = answers.get(iid) if isinstance(answers, dict) else None
+        if isinstance(ans, dict):
+            if "noul" in ans and isinstance(ans["noul"], (int, float)):
+                probs[iid] = float(ans["noul"])
+            else:
+                p_map = ans.get("probabilities") if isinstance(ans.get("probabilities"), dict) else ans
+                if "true" in p_map:
+                    probs[iid] = float(p_map["true"])
+    cost = 0.0
+    usage = data.get("usage")
+    if isinstance(usage, dict):
+        cd = usage.get("cost_details")
+        if isinstance(cd, dict) and isinstance(cd.get("upstream_inference_cost"), (int, float)):
+            cost = float(cd["upstream_inference_cost"])
+        elif isinstance(usage.get("cost"), (int, float)):
+            cost = float(usage["cost"])
+    return probs, cost
+
+
+def classify_jev(
+    prompt: str,
+    rules: dict[str, Any],
+    *,
+    offline: bool = False,
+    no_cache: bool = False,
+) -> dict[str, Any]:
+    """Layer 2: Jev semantic classification with L2 cache, spend cap, and strict fail-open."""
+    jev_cfg = rules["jev"]
+    threshold = float(jev_cfg["threshold"])
+    ttl_sec = _env_float("WSL_T3_SHIM_CACHE_TTL", float(jev_cfg["cache_ttl_sec"]))
+    timeout_ms = _env_float("WSL_T3_SHIM_TIMEOUT_MS", float(jev_cfg["timeout_ms"]))
+    max_usd = _env_float("WSL_T3_SHIM_MAX_USD", float(jev_cfg["max_usd"]))
+
+    if offline or _offline() or not jev_cfg["enabled"]:
+        return {"intents": [], "probs": {}, "cache": "bypass", "degraded": False, "called": False, "reason": "offline_or_disabled"}
+
+    enabled_intents = {k: v for k, v in rules["intents"].items() if v["enabled"]}
+    if not enabled_intents:
+        return {"intents": [], "probs": {}, "cache": "bypass", "degraded": False, "called": False, "reason": "no_intents"}
+
+    ckey = _l2_key(rules["hash"], prompt)
+    if not no_cache:
+        cached = _l2_get(ckey, ttl_sec)
+        if cached is not None:
+            matched = [iid for iid, p in sorted(cached.items(), key=lambda kv: (-kv[1], kv[0])) if iid in enabled_intents and p >= threshold]
+            return {"intents": matched, "probs": cached, "cache": "hit", "degraded": False, "called": False, "reason": "cache_hit"}
+
+    with _COST_LOCK:
+        if _PROCESS_COST["usd"] >= max_usd:
+            return {"intents": [], "probs": {}, "cache": "miss", "degraded": True, "called": False, "reason": "spend_cap"}
+
+    api_key = jev_api_key()
+    if not api_key:
+        return {"intents": [], "probs": {}, "cache": "miss", "degraded": True, "called": False, "reason": "no_api_key"}
+
+    try:
+        probs, cost = _jev_request(prompt, enabled_intents, timeout_ms / 1000.0, api_key)
+    except Exception as exc:  # fail-open: never block a user prompt
+        return {
+            "intents": [],
+            "probs": {},
+            "cache": "miss",
+            "degraded": True,
+            "called": True,
+            "reason": f"error:{exc.__class__.__name__}",
+        }
+
+    with _COST_LOCK:
+        _PROCESS_COST["usd"] += cost
+
+    if not no_cache and probs:
+        _l2_put(ckey, probs, ttl_sec)
+
+    matched = [iid for iid, p in sorted(probs.items(), key=lambda kv: (-kv[1], kv[0])) if iid in enabled_intents and p >= threshold]
+    return {"intents": matched, "probs": probs, "cache": "miss", "degraded": False, "called": True, "reason": "ok", "cost_usd": cost}
+
+
+# ── Contradiction filtering, rendering, and evaluation ───────────────────────
+
+def filter_opt_outs(prompt: str, practice_ids: list[str], rules: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
+    """Deduplicate practices and strip any practice contradicted by opt_out_patterns."""
+    seen: set[str] = set()
+    active: list[dict[str, Any]] = []
+    suppressed: list[str] = []
+    for pid in practice_ids:
+        if pid in seen:
+            continue
+        seen.add(pid)
+        prac = rules["practices"].get(pid)
+        if not prac or not prac["enabled"]:
+            continue
+        if any(rx.search(prompt) for rx in prac["opt_out_re"]):
+            suppressed.append(pid)
+        else:
+            active.append(prac)
+    return active, suppressed
+
+
+def render_injection(intents: list[str], active_practices: list[dict[str, Any]], max_tokens: int) -> str:
+    """Render concise <prompt-best-practices> block within max_tokens."""
+    if not active_practices:
+        return ""
+    titles = ", ".join(p["title"] for p in active_practices)
+    header = (
+        "<prompt-best-practices>\n"
+        f"Matched intents: {', '.join(intents)}.\n"
+        f"Auto-apply these defaults unless the user's prompt contradicts one (user intent always wins). "
+        f"Begin your reply with one concise line: `Active practices: {titles}`.\n"
+    )
+    footer = "</prompt-best-practices>"
+    lines = [f"- {p['title']}: {p['instruction']}" for p in active_practices]
+    block = header + "\n".join(lines) + "\n" + footer
+    if tokmod.count(block) <= max_tokens:
+        return block
+
+    # Trim instructions proportionally if user edited a very verbose practice
+    trimmed: list[str] = []
+    budget = max(40, max_tokens - tokmod.count(header + footer) - 4)
+    per_item = max(16, budget // max(1, len(active_practices)))
+    for p in active_practices:
+        prefix = f"- {p['title']}: "
+        body = p["instruction"]
+        words = body.split()
+        cur = prefix + body
+        while words and tokmod.count(cur) > per_item:
+            words.pop()
+            cur = prefix + " ".join(words) + "..."
+        trimmed.append(cur)
+    return header + "\n".join(trimmed) + "\n" + footer
+
+
+def evaluate(
+    prompt: str,
+    rules: dict[str, Any] | None = None,
+    *,
+    offline: bool = False,
+    mode_override: str | None = None,
+    no_cache: bool = False,
+) -> dict[str, Any]:
+    """Run the full Layer 0 -> Layer 1 -> Layer 2 -> Contradiction Filter -> Render pipeline."""
+    t0 = time.perf_counter()
+    if rules is None:
+        rules = load_rules()
+
+    text = (prompt or "").strip()
+    if looks_trivial(text):
+        return _empty_result("trivial", t0)
+    if is_opted_out_globally(text, rules):
+        return _empty_result("global_opt_out", t0)
+
+    # Layer 1: deterministic YAML rules
+    l1_intents = match_deterministic(text, rules)
+
+    # Layer 2: Jev semantic classification
+    mode = (mode_override or rules["jev"]["mode"] or "fallback").lower()
+    should_call_jev = (
+        mode != "off"
+        and rules["jev"]["enabled"]
+        and (mode == "augment" or (mode == "fallback" and not l1_intents))
+    )
+    jev_res = (
+        classify_jev(text, rules, offline=offline, no_cache=no_cache)
+        if should_call_jev
+        else {"intents": [], "probs": {}, "cache": "skipped", "degraded": False, "called": False, "reason": "l1_sufficient"}
+    )
+    l2_intents = [iid for iid in jev_res["intents"] if iid not in l1_intents]
+    all_intents = l1_intents + l2_intents
+
+    if not all_intents:
+        return {
+            "matched": False,
+            "intents": [],
+            "l1_intents": [],
+            "l2_intents": [],
+            "active_practices": [],
+            "suppressed_practices": [],
+            "text": "",
+            "tokens": 0,
+            "source": "none",
+            "jev": jev_res,
+            "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2),
+        }
+
+    cand_pids: list[str] = []
+    for iid in all_intents:
+        cand_pids.extend(rules["intents"][iid]["practices"])
+
+    active, suppressed = filter_opt_outs(text, cand_pids, rules)
+    rendered = render_injection(all_intents, active, rules["max_injected_tokens"])
+    source = (
+        "yaml+jev" if (l1_intents and l2_intents)
+        else ("yaml" if l1_intents else "jev")
+    )
+    return {
+        "matched": bool(rendered),
+        "intents": all_intents,
+        "l1_intents": l1_intents,
+        "l2_intents": l2_intents,
+        "active_practices": [p["id"] for p in active],
+        "active_titles": [p["title"] for p in active],
+        "suppressed_practices": suppressed,
+        "text": rendered,
+        "tokens": tokmod.count(rendered) if rendered else 0,
+        "source": source,
+        "jev": jev_res,
+        "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2),
+    }
+
+
+def _empty_result(source: str, t0: float) -> dict[str, Any]:
+    return {
+        "matched": False,
+        "intents": [],
+        "l1_intents": [],
+        "l2_intents": [],
+        "active_practices": [],
+        "active_titles": [],
+        "suppressed_practices": [],
+        "text": "",
+        "tokens": 0,
+        "source": source,
+        "jev": {"intents": [], "probs": {}, "cache": "skipped", "degraded": False, "called": False, "reason": source},
+        "elapsed_ms": round((time.perf_counter() - t0) * 1000, 2),
+    }
+
+
+# ── Host adapters ────────────────────────────────────────────────────────────
+
+def handle_host_payload(host: str, raw_stdin: str, *, rules: dict[str, Any] | None = None, offline: bool = False) -> dict[str, Any]:
+    """Adapt host hook stdin JSON to evaluate() and return host-specific stdout JSON."""
+    host = host.lower()
+    raw = (raw_stdin or "").strip()
+    if not raw:
+        return {}
+
+    payload: dict[str, Any] = {}
+    if host == "raw":
+        prompt = raw
+    else:
+        try:
+            parsed = json.loads(raw)
+            payload = parsed if isinstance(parsed, dict) else {}
+        except ValueError:
+            return {}
+        if host == "antigravity":
+            # PreInvocation runs before every model call; gate on invocationNum == 0 (start of turn).
+            if int(payload.get("invocationNum", 0) or 0) != 0:
+                return {}
+            prompt = str(payload.get("lastUserInput") or "")
+        elif host == "hermes":
+            extra = payload.get("extra") if isinstance(payload.get("extra"), dict) else {}
+            prompt = str(extra.get("user_message") or payload.get("user_message") or "")
+        else:
+            # claude, codex, pi
+            prompt = str(payload.get("prompt") or "")
+
+    if not prompt.strip():
+        return {}
+
+    res = evaluate(prompt, rules=rules, offline=offline)
+    text = res["text"]
+    if host == "raw":
+        return res
+    if not text:
+        return {}
+    if host in ("claude", "codex"):
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": payload.get("hook_event_name") or "UserPromptSubmit",
+                "additionalContext": text,
+            }
+        }
+    if host == "antigravity":
+        return {
+            "injectSteps": [
+                {"systemMessage": {"systemMessage": text}}
+            ]
+        }
+    if host == "hermes":
+        return {"context": text}
+    if host == "pi":
+        return {
+            "text": text,
+            "intents": res["intents"],
+            "active_practices": res["active_practices"],
+            "suppressed_practices": res["suppressed_practices"],
+            "source": res["source"],
+        }
+    raise ValueError(f"unsupported host: {host}")
+
+
+# ── YAML manipulation helpers (enable / disable / list / validate) ───────────
+
+def set_enabled(name: str, enabled: bool, path: Path | None = None) -> dict[str, Any]:
+    """Toggle `enabled: true|false` for a practice or intent in prompt_practices.yaml."""
+    p = Path(path) if path else rules_path()
+    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    found = None
+    for section in ("practices", "intents"):
+        if isinstance(data.get(section), dict) and name in data[section]:
+            data[section][name]["enabled"] = bool(enabled)
+            found = section
+            break
+    if not found:
+        raise KeyError(f"unknown practice or intent: {name!r}")
+    p.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    return {"section": found, "name": name, "enabled": bool(enabled), "path": str(p)}
+
+
+def list_summary(path: Path | None = None) -> dict[str, Any]:
+    rules = load_rules(path)
+    return {
+        "path": rules["path"],
+        "hash": rules["hash"],
+        "max_injected_tokens": rules["max_injected_tokens"],
+        "jev": rules["jev"],
+        "intents": [
+            {
+                "id": i["id"],
+                "enabled": i["enabled"],
+                "patterns": len(i["match_re"]),
+                "practices": i["practices"],
+            }
+            for i in rules["intents"].values()
+        ],
+        "practices": [
+            {
+                "id": pr["id"],
+                "enabled": pr["enabled"],
+                "title": pr["title"],
+                "tokens": tokmod.count(pr["instruction"]),
+                "opt_outs": len(pr["opt_out_re"]),
+            }
+            for pr in rules["practices"].values()
+        ],
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="prompt_shim", description="WSL_T3 Prompt Best-Practices Shim")
+    ap.add_argument("--host", choices=["claude", "codex", "antigravity", "hermes", "pi", "raw"], default="claude")
+    ap.add_argument("--offline", action="store_true")
+    ap.add_argument("--rules", default=None)
+    args = ap.parse_args(argv)
+    try:
+        rules = load_rules(Path(args.rules)) if args.rules else load_rules()
+        out = handle_host_payload(args.host, sys.stdin.read(), rules=rules, offline=args.offline)
+        if out:
+            json.dump(out, sys.stdout)
+            sys.stdout.write("\n")
+    except Exception:
+        # Fail-open: hooks must never crash or block a user prompt.
+        if args.host == "antigravity":
+            sys.stdout.write("{}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

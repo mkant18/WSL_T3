@@ -1,0 +1,103 @@
+# Editable Prompt Best-Practices Shim rules.
+# Edit this file directly or toggle items via `wsl-t3 shim enable|disable <name>`.
+# Changes take effect immediately and auto-invalidate the Jev L2 cache.
+version: 1
+
+settings:
+  max_injected_tokens: 250
+  global_opt_out_patterns:
+    - '\b(--no-shim|no-shim|skip\s+shim|disable\s+shim)\b'
+  jev:
+    enabled: true
+    mode: fallback         # fallback (YAML regex first, Jev if 0 regex hits) | augment | off
+    threshold: 0.55        # noul probability threshold per intent
+    timeout_ms: 1200       # strict budget; fail-open on timeout
+    max_usd: 0.02          # per-process spend ceiling
+    cache_ttl_sec: 7200    # L2 SQLite cache TTL (0 disables L2 cache)
+
+practices:
+  delusional_amplifier:
+    enabled: true
+    title: Delusional Amplifier
+    instruction: >-
+      Make the target delusional-by-default: name the single timid axis (speed,
+      token floor, simplicity, ergonomics, or reliability), re-aim it 10x-100x
+      without feature bloat, and lock 1-3 hard invariants.
+    opt_out_patterns:
+      - '\b(no|not|non[- ]?|don''?t|do\s+not|skip|without|avoid|drop)\s+(?:(?:want|need|make|making)\s+(?:it\s+|this\s+|the\s+prompt\s+)?(?:to\s+)?)?(?:be\s+)?delusional\b'
+      - '\b(keep\s+it\s+simple|conservative|minimal\s+scope\s+only)\b'
+
+  lauren_tan_verification:
+    enabled: true
+    title: Lauren Tan Verification
+    instruction: >-
+      Include Lauren Tan-style agentic verification: require a scripted,
+      runnable loop that drives the real surface (CLI/UI/API/runtime) end-to-end
+      as a user would, captures durable proof artifacts (logs/screenshots/state),
+      isolates side effects with clean teardown, and encodes recurring failures
+      into deterministic checks/lints rather than prose rules.
+    opt_out_patterns:
+      - '\b(no|skip|without|omit|drop|don''?t\s+(?:include|add|want|need|use)|do\s+not\s+(?:include|add|want|need|use))\s+(?:lauren\s+tan\s+)?verif(y|ication)\b'
+
+  plan_invariants_and_gate:
+    enabled: true
+    title: Plan Invariants & Objective Gate
+    instruction: >-
+      Lock explicit invariants, state blast radius and reversibility, and end
+      with an objective, runnable verification gate (command + expected output)
+      that proves success without self-reporting.
+    opt_out_patterns:
+      - '\b(no|skip|without|omit)\s+(verification\s+)?gate\b'
+      - '\b(quick|rough)\s+sketch\s+only\b'
+
+  skill_router_discipline:
+    enabled: true
+    title: Skill Routing Discipline
+    instruction: >-
+      Never guess or invent skill names. Call `skill_route` with the user's
+      intent first, respect `needs_skill: false` and `degraded: true`, and only
+      load a skill via `skill_load` when it clears the routing gate.
+    opt_out_patterns:
+      - '\b(skip|bypass|ignore|without)\s+skill[-_ ]?rout(e|er|ing)\b'
+
+intents:
+  create_prompt:
+    enabled: true
+    description: >-
+      The user is asking to write, design, draft, refine, or improve an LLM or
+      agent prompt, system prompt, or reusable prompt template.
+    match_patterns:
+      - '\b(create|write|draft|design|craft|build|generate|make|improve|refine|rewrite)\s+(a|an|me\s+a|the|this)?\s*(new\s+|better\s+|system\s+|agent\s+|reusable\s+)?prompt\b'
+      - '\bprompt\s+(template|engineering|design|for\s+an?\s+agent)\b'
+    exclude_patterns:
+      - '\bprompt\s+(shim|hook|injection|command\s+prompt|shell\s+prompt)\b'
+    practices:
+      - delusional_amplifier
+      - lauren_tan_verification
+
+  create_plan:
+    enabled: true
+    description: >-
+      The user is asking to create an implementation plan, architectural design,
+      roadmap, or step-by-step execution strategy before coding.
+    match_patterns:
+      - '(^|\s)/plan\b'
+      - '\b(create|make|write|draft|build|design)\s+(a|an|me\s+a|the)?\s*(detailed\s+|implementation\s+|execution\s+|migration\s+)?plan\b'
+      - '\b(architect|plan\s+out|design\s+a\s+strategy\s+for)\b'
+    exclude_patterns: []
+    practices:
+      - delusional_amplifier
+      - plan_invariants_and_gate
+
+  use_skills:
+    enabled: true
+    description: >-
+      The user is asking to find, choose, invoke, chain, or apply installed
+      agent skills or asking which skill to use for a task.
+    match_patterns:
+      - '\b(use|run|invoke|load|find|pick|apply|trigger|which)\s+(a|an|the|any|my)?\s*skills?\b'
+      - '\bskill[-_ ]?(route|router|gateway|load)\b'
+    exclude_patterns:
+      - '\b(create|write|build|author)\s+(a|an)?\s*skill\b'
+    practices:
+      - skill_router_discipline

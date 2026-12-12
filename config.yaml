@@ -15,6 +15,11 @@ paths:
     - ~/.hermes/skills/productivity
   instruction_hosts: [~/.claude, ~/.codex, ~/.pi/agent, ~/.hermes]   # harness/instructions/*.md linked here
   claude_md: ~/.claude/CLAUDE.md        # install appends "@<file>" imports for harness/instructions/*.md
+  codex_hooks: ~/.codex/hooks.json      # install merges harness/hooks/codex/*.json here
+  antigravity_hooks: ~/.gemini/config/hooks.json   # install merges harness/hooks/antigravity/*.json here
+  pi_extensions_dir: ~/.pi/agent/extensions        # install links harness/extensions/pi/*.mjs here
+  hermes_config: ~/.hermes/config.yaml  # install merges harness/hooks/hermes/*.yaml here
+  prompt_practices: harness/prompt_practices.yaml  # editable prompt shim rules
   shim: ~/.local/bin/wsl-t3             # global command (needs ~/.local/bin on PATH)
   backup_dir: ~/.local/state/wsl_t3/backups   # pre-existing files are moved here before linking
   state_dir: state                      # relative to repo
