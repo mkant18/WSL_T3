@@ -104,6 +104,10 @@ def test_hook_merge_status_without_manifest(sb):
         "UserPromptSubmit": [{"matcher": "",
                               "hooks": [{"type": "command",
                                          "command": f'[ -x "{sb.repo}/.venv/bin/python" ] && "{sb.repo}/.venv/bin/python" -I -m wsl_t3.prompt_shim --host claude || true'}]}],
+        "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command",
+                                                      "command": f'[ -f "{sb.repo}/harness/hooks/guard_destructive.py" ] && python3 -I "{sb.repo}/harness/hooks/guard_destructive.py"'}]}],
+        "Stop": [{"hooks": [{"type": "command",
+                             "command": f'[ -f "{sb.repo}/harness/hooks/stop_verify.py" ] && python3 -I "{sb.repo}/harness/hooks/stop_verify.py"'}]}],
     }}))
     assert hook_rows()[0].split()[0] == "ok"
 
@@ -182,3 +186,54 @@ def test_ci_and_protect_script():
     assert rules["pull_request"]["required_approving_review_count"] == 0
     assert rules["required_status_checks"]["required_status_checks"] == [{"context": "verify"}]
     assert rs["bypass_actors"] == [] and rs["enforcement"] == "active"
+
+
+def test_install_registers_guardrail_hooks_and_keeps_user_hooks(sb):
+    settings = sb.home / ".claude" / "settings.json"
+    mine = {"matcher": "Bash", "hooks": [{"type": "command", "command": "my-guard.sh"}]}
+    settings.write_text(json.dumps({"hooks": {"PreToolUse": [mine]}}))
+    sb.run("install")
+    hooks = json.loads(settings.read_text())["hooks"]
+    pre = [h["command"] for g in hooks["PreToolUse"] for h in g["hooks"]]
+    stop = [h["command"] for g in hooks["Stop"] for h in g["hooks"]]
+    assert "my-guard.sh" in pre and any(f"{sb.repo}/harness/hooks/guard_destructive.py" in c for c in pre)
+    assert any(f"{sb.repo}/harness/hooks/stop_verify.py" in c for c in stop)
+    before = settings.read_text()
+    assert "merge hooks" not in sb.run("install").stdout and settings.read_text() == before, "idempotent"
+
+
+def _mp_skill(root, name, body="b"):
+    d = root / name
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: Use when {name}\n---\n{body}\n")
+
+
+def test_install_links_cached_mattpocock_skills_without_shadowing_repo_skills(sb):
+    cache = sb.repo / "state" / "mattpocock_skills"
+    _mp_skill(cache, "tdd")
+    _mp_skill(cache, "grill-me", "UPSTREAM")  # name owned by the repo: repo wins
+    sb.run("install")
+    for host in (".agents/skills", ".claude/skills", ".codex/skills"):
+        assert (sb.home / host / "tdd" / "SKILL.md").read_text().startswith("---\nname: tdd")
+    assert "UPSTREAM" not in (sb.home / ".claude/skills/grill-me/SKILL.md").read_text()
+    assert (sb.home / ".claude/skills/grill-me/SKILL.md").resolve() == (sb.repo / "skills/grill-me/SKILL.md").resolve()
+    again = sb.run("install").stdout.splitlines()
+    assert all(l.startswith("ok ") for l in again), "second install is a no-op"
+
+
+def test_sync_mattpocock_step_is_offline_safe(sb, tmp_path):
+    sb.run("install")
+    base = sb.run("sync")  # default: no opt-in, no network attempt, no mention
+    assert "mattpocock/skills" not in base.stdout + base.stderr and not (sb.repo / "state/mattpocock_skills").exists()
+    up = tmp_path / "up"
+    _mp_skill(up / "skills/engineering", "tdd")
+    _mp_skill(up / "skills/in-progress", "wip")
+    sh("git", "init", "-q", "-b", "main", cwd=up, env=sb.env)
+    sh("git", "add", "-A", cwd=up, env=sb.env)
+    sh("git", "commit", "-qm", "u", cwd=up, env=sb.env)
+    on = {"WSL_T3_MATTPOCOCK_SYNC": "1", "WSL_T3_MATTPOCOCK_URL": "file://" + str(up)}
+    out = sb.run("sync", **on).stdout
+    assert "cached 1 skills" in out and (sb.home / ".claude/skills/tdd/SKILL.md").is_file()
+    assert not (sb.home / ".claude/skills/wip").exists()
+    down = sb.run("sync", WSL_T3_MATTPOCOCK_SYNC="1", WSL_T3_MATTPOCOCK_URL="file://" + str(tmp_path / "gone"))
+    assert "using cache (1 skills)" in down.stdout and (sb.home / ".claude/skills/tdd/SKILL.md").is_file()

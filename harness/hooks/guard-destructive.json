@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -f \"{root}/harness/hooks/guard_destructive.py\" ] && python3 -I \"{root}/harness/hooks/guard_destructive.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
