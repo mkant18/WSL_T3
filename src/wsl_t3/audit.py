@@ -157,6 +157,7 @@ def prepare(cfg, days=7, embedder=None, run_sync=True) -> dict:
         key=lambda a: (-int(a.get("session_count") or 0), -float(a.get("impact_score") or 0.0)),
     )
     dismissed = st.clusters(status="dismissed")
+    rej_edits = st.rejected_edits(pillar="harness", limit=8)
     patch_history = [
         {
             "type": "patch_eval",
@@ -177,6 +178,14 @@ def prepare(cfg, days=7, embedder=None, run_sync=True) -> dict:
             "reason": (d.get("exemplar") or {}).get("status_reason", ""),
         }
         for d in dismissed
+    ] + [
+        {
+            "type": "rejected_edit",
+            "cluster_id": r.get("target"),
+            "fingerprint": r.get("target"),
+            "reason": f"rejected({r.get('score_delta', 0):+.2f}): {r.get('gate_reason')}",
+        }
+        for r in rej_edits
     ]
 
     limit = min(4000, int(cfg["telemetry"].get("audit_max_input_tokens", 4000)))
@@ -819,7 +828,65 @@ def evaluate(cfg, slug, since=None, min_turns=None, recluster=True) -> dict:
     }
 
 
-def check_degraded_patches(cfg, st) -> list[dict]:
+def archive_candidate(cfg, slug: str, diff_text: str, scores: dict, trace_excerpt: str = ""):
+    """Meta-Harness candidate archive: persist candidate source diff, scores, and raw trace excerpt."""
+    from pathlib import Path
+    raw = (cfg.get("skillopt") or {}).get("candidates_dir") or "state/candidates"
+    p = Path(raw)
+    if p.is_absolute():
+        base = p
+    elif str(raw).startswith("state/"):
+        base = Path(cfg["paths"]["state_dir"]) / Path(*p.parts[1:])
+    else:
+        base = Path(cfg["root"]) / p
+    d = base / slug
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "source.diff").write_text(diff_text or "")
+    (d / "scores.json").write_text(json.dumps(scores or {}, indent=2) + "\n")
+    if trace_excerpt:
+        (d / "trace_excerpt.txt").write_text(trace_excerpt)
+    return d
+
+
+def file_degraded_issue(cfg, st, eval_res: dict, dry_run: bool = False) -> dict:
+    """File a deduplicated GitHub issue when a merged patch flips to DEGRADED (before SessionStart warning)."""
+    import subprocess
+    slug = str(eval_res.get("slug") or "")
+    if not slug:
+        return {"filed": False, "reason": "missing slug"}
+    kv_key = f"degraded_issue:{slug}"
+    existing = st.kv_get(kv_key)
+    if existing:
+        return {"filed": False, "already_filed": True, "url": existing}
+    if not (cfg.get("skillopt") or {}).get("file_degraded_issue", True):
+        return {"filed": False, "reason": "disabled in config"}
+
+    title = f"[wsl-t3] DEGRADED patch: {slug}"
+    body = (
+        f"Automated telemetry evaluation flagged merged patch `{slug}` as **DEGRADED**.\n\n"
+        f"- **Health score**: {eval_res.get('pre_health')} -> {eval_res.get('post_health')}\n"
+        f"- **Cluster rate**: {eval_res.get('pre_cluster_rate')} -> {eval_res.get('post_cluster_rate')}\n"
+        f"- **WIN rate**: {eval_res.get('pre_win_rate')} -> {eval_res.get('post_win_rate')}\n"
+        f"- **Post-merge turns**: {eval_res.get('post_turns')}\n\n"
+        f"### Recommended Action\n\n```bash\nwsl-t3 rollback {slug}\n```\n"
+    )
+    if dry_run:
+        return {"filed": False, "dry_run": True, "title": title, "body": body}
+    try:
+        r = subprocess.run(
+            ["gh", "issue", "create", "--title", title, "--body", body],
+            cwd=cfg["root"], capture_output=True, text=True, timeout=15,
+        )
+        if r.returncode == 0:
+            url = r.stdout.strip().splitlines()[-1].strip() if r.stdout.strip() else "filed"
+            st.kv_set(kv_key, url)
+            return {"filed": True, "url": url}
+        return {"filed": False, "reason": (r.stderr or r.stdout or f"gh exit {r.returncode}").strip()[:200]}
+    except Exception as e:
+        return {"filed": False, "reason": f"{type(e).__name__}: {e}"}
+
+
+def check_degraded_patches(cfg, st, file_issues: bool = False, dry_run: bool = False) -> list[dict]:
     from . import apply as apply_mod, cluster
 
     min_t = int(cfg["telemetry"].get("eval_min_turns", 10))
@@ -850,6 +917,8 @@ def check_degraded_patches(cfg, st) -> list[dict]:
         try:
             res = evaluate(cfg, slug, since=eff_ts, min_turns=min_t, recluster=False)
             if res.get("verdict") == "DEGRADED":
+                if file_issues:
+                    res["issue"] = file_degraded_issue(cfg, st, res, dry_run=dry_run)
                 degraded.append(res)
         except Exception as e:
             log.warning("check_degraded_patches: evaluating %s failed: %s: %s", slug, type(e).__name__, e)

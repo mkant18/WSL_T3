@@ -37,6 +37,24 @@ create table if not exists patch_evals(slug text primary key, applied_ts real, e
                                        pre_health real, pre_cluster_rate real, pre_win_rate real,
                                        post_health real, post_cluster_rate real, post_win_rate real,
                                        verdict text);
+-- skillopt & self-improvement (phase 3): rejected-edit buffer, optimization runs, skill evals, telemetry labels.
+create table if not exists rejected_edits(id integer primary key autoincrement, ts real, pillar text,
+                                          target text, epoch int default 1, edit_json text,
+                                          score_delta real, gate_reason text);
+create index if not exists idx_rejected_target on rejected_edits(pillar, target, epoch);
+create table if not exists opt_runs(id integer primary key autoincrement, ts real, pillar text,
+                                    target text, epoch int default 1, baseline_score real,
+                                    candidate_score real, accepted int default 0, edits_applied int default 0,
+                                    tokens_before int, tokens_after int, report_json text);
+create table if not exists skill_evals(id integer primary key autoincrement, ts real, skill text,
+                                       version_sha text, dev_score real, held_score real,
+                                       token_count int, trigger_precision real, trigger_recall real,
+                                       no_regression int default 1);
+create table if not exists telemetry_labels(id integer primary key autoincrement, ts real,
+                                            window_hash text unique, window_text text,
+                                            predicted_polarity text, true_polarity text,
+                                            true_trigger text, split text default 'dev',
+                                            notes text default '');
 """
 
 
@@ -380,5 +398,144 @@ class Store:
             return
         sets = ",".join(f"{k}=?" for k in fields)
         self.db.execute(f"update patch_evals set {sets} where slug=?", (*fields.values(), slug))
+        if commit:
+            self.db.commit()
+
+    # ---- skillopt: rejected_edits, opt_runs, skill_evals, telemetry_labels
+    def put_rejected_edit(self, pillar, target, edit, score_delta, gate_reason, epoch=1, commit=True):
+        edit_json = edit if isinstance(edit, str) else json.dumps(edit)
+        cur = self.db.execute(
+            "insert into rejected_edits(ts, pillar, target, epoch, edit_json, score_delta, gate_reason) "
+            "values(?,?,?,?,?,?,?)",
+            (time.time(), pillar, target, int(epoch), edit_json, float(score_delta), str(gate_reason)),
+        )
+        if commit:
+            self.db.commit()
+        return cur.lastrowid
+
+    def rejected_edits(self, pillar=None, target=None, epoch=None, limit=25):
+        sql = "select * from rejected_edits where 1=1"
+        args = []
+        if pillar is not None:
+            sql += " and pillar=?"
+            args.append(pillar)
+        if target is not None:
+            sql += " and target=?"
+            args.append(target)
+        if epoch is not None:
+            sql += " and epoch=?"
+            args.append(int(epoch))
+        sql += " order by ts desc, id desc limit ?"
+        args.append(int(limit))
+        out = []
+        for r in self.db.execute(sql, args).fetchall():
+            d = dict(r)
+            try:
+                d["edit"] = json.loads(d.get("edit_json") or "{}")
+            except ValueError:
+                d["edit"] = {}
+            out.append(d)
+        return out
+
+    def put_opt_run(self, row, commit=True):
+        rep = row.get("report_json")
+        if rep is None:
+            rep = json.dumps(row.get("report") or {})
+        elif not isinstance(rep, str):
+            rep = json.dumps(rep)
+        cur = self.db.execute(
+            """insert into opt_runs(
+                ts, pillar, target, epoch, baseline_score, candidate_score,
+                accepted, edits_applied, tokens_before, tokens_after, report_json
+            ) values(?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                row.get("ts") or time.time(), row["pillar"], row["target"], int(row.get("epoch", 1)),
+                row.get("baseline_score"), row.get("candidate_score"),
+                int(bool(row.get("accepted", False))), int(row.get("edits_applied", 0)),
+                row.get("tokens_before"), row.get("tokens_after"), rep,
+            ),
+        )
+        if commit:
+            self.db.commit()
+        return cur.lastrowid
+
+    def opt_runs(self, pillar=None, target=None, limit=20):
+        sql = "select * from opt_runs where 1=1"
+        args = []
+        if pillar is not None:
+            sql += " and pillar=?"
+            args.append(pillar)
+        if target is not None:
+            sql += " and target=?"
+            args.append(target)
+        sql += " order by ts desc, id desc limit ?"
+        args.append(int(limit))
+        out = []
+        for r in self.db.execute(sql, args).fetchall():
+            d = dict(r)
+            try:
+                d["report"] = json.loads(d.get("report_json") or "{}")
+            except ValueError:
+                d["report"] = {}
+            out.append(d)
+        return out
+
+    def put_skill_eval(self, row, commit=True):
+        cur = self.db.execute(
+            """insert into skill_evals(
+                ts, skill, version_sha, dev_score, held_score, token_count,
+                trigger_precision, trigger_recall, no_regression
+            ) values(?,?,?,?,?,?,?,?,?)""",
+            (
+                row.get("ts") or time.time(), row["skill"], row.get("version_sha") or "",
+                row.get("dev_score"), row.get("held_score"), row.get("token_count"),
+                row.get("trigger_precision"), row.get("trigger_recall"),
+                int(bool(row.get("no_regression", True))),
+            ),
+        )
+        if commit:
+            self.db.commit()
+        return cur.lastrowid
+
+    def skill_evals(self, skill=None, limit=20):
+        sql = "select * from skill_evals"
+        args = []
+        if skill is not None:
+            sql += " where skill=?"
+            args.append(skill)
+        sql += " order by ts desc, id desc limit ?"
+        args.append(int(limit))
+        return [dict(r) for r in self.db.execute(sql, args).fetchall()]
+
+    def put_telemetry_label(self, row, commit=True):
+        self.db.execute(
+            """insert or replace into telemetry_labels(
+                ts, window_hash, window_text, predicted_polarity,
+                true_polarity, true_trigger, split, notes
+            ) values(?,?,?,?,?,?,?,?)""",
+            (
+                row.get("ts") or time.time(), row["window_hash"], row.get("window_text") or "",
+                row.get("predicted_polarity") or "", row["true_polarity"],
+                row.get("true_trigger") or "", row.get("split") or "dev", row.get("notes") or "",
+            ),
+        )
+        if commit:
+            self.db.commit()
+
+    def telemetry_labels(self, split=None):
+        sql = "select * from telemetry_labels"
+        args = []
+        if split is not None:
+            sql += " where split=?"
+            args.append(split)
+        sql += " order by ts desc, id desc"
+        return [dict(r) for r in self.db.execute(sql, args).fetchall()]
+
+    def kv_get(self, k, default=None):
+        r = self._one("select v from kv where k=?", k)
+        return r[0] if r else default
+
+    def kv_set(self, k, v, commit=True):
+        self.db.execute("insert or replace into kv(k, v) values(?, ?)", (k, str(v)))
         if commit:
             self.db.commit()

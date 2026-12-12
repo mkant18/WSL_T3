@@ -114,7 +114,7 @@ bash -n scripts/protect_main.sh .githooks/pre-push && bash scripts/protect_main.
 
 hr "3f. INSTALL PLAN against a sandboxed HOME (dry-run; apply/rollback/backup lifecycle is in pytest tests/test_harness.py)"
 H="$SANDBOX/home_install"; mkdir -p "$H/.agents/skills" "$H/.claude/skills" "$H/.codex/skills" "$H/.pi/agent/skills" "$H/.hermes/skills/productivity"
-HOME="$H" $W install --dry-run | sed "s|$H|\$HOME|g" | head -30
+HOME="$H" $W install --dry-run | sed "s|$H|\$HOME|g" | sed -n '1,30p'
 
 hr "3g. REPO-AWARE FIT GATE (legal tool vs 3 legal + 2 unrelated repos; local selection, validated LLM repos, doctor freshness)"
 rm -rf "$WSL_T3_STATE_DIR"/wsl_t3.db "$WSL_T3_STAGED_DIR"/*
@@ -459,6 +459,20 @@ hits = json.loads(resps[2]["result"]["content"][0]["text"])
 assert len(hits) == 1 and hits[0]["level"] == "L0"
 print("shared memory MCP (L0/L1/L2 + secret guard) OK")
 PY
+
+hr "3o. SKILLOPT & CLOSED-LOOP SELF-IMPROVEMENT GATE (4-pillar sleep <=4k tokens, skill lint, telemetry-opt eval, SessionStart hook)"
+uv run --quiet python - <<'PY'
+import json
+from pathlib import Path
+from wsl_t3 import audit, tokens
+n = tokens.count(Path("skills/wsl-t3-sleep/SKILL.md").read_text())
+print(f"skills/wsl-t3-sleep/SKILL.md: {n} tokens (limit 400)")
+assert n <= 400, f"wsl-t3-sleep token gate failed: {n}"
+audit._check_hook_artifact(json.loads(Path("harness/hooks/session-notice.json").read_text()))
+PY
+$W skillopt lint delusional-amplifier | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['ok'], d; print('skillopt lint OK:', d['tokens'], 'tokens')"
+$W telemetry-opt eval | python3 -c "import json,sys; d=json.load(sys.stdin); print('telemetry-opt eval:', d); assert d['secret_redaction_ok'] and d['precision'] >= 0.9 and d['recall'] >= 0.9, d"
+$W sleep --prepare --no-issues --dry-run --json | python3 -c "import json,sys; d=json.load(sys.stdin); print('sleep prepare:', d['pillars'], 'total=%d' % d['total'], 'llm_tokens=%d' % d['llm_tokens']); assert d['llm_tokens']==0 and d['total']<=4000 and set(d['pillars'])=={'harness','shim','skill','telemetry'}, d"
 
 hr "4. FOOTPRINT"
 find . -path ./.venv -prune -o -path ./.git -prune -o -path ./.pytest_cache -prune -o -name __pycache__ -prune -o -type f -print | sort

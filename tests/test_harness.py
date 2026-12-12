@@ -108,6 +108,8 @@ def test_hook_merge_status_without_manifest(sb):
                                                       "command": f'[ -f "{sb.repo}/harness/hooks/guard_destructive.py" ] && python3 -I "{sb.repo}/harness/hooks/guard_destructive.py"'}]}],
         "Stop": [{"hooks": [{"type": "command",
                              "command": f'[ -f "{sb.repo}/harness/hooks/stop_verify.py" ] && python3 -I "{sb.repo}/harness/hooks/stop_verify.py"'}]}],
+        "SessionStart": [{"matcher": "*", "hooks": [{"type": "command",
+                                                     "command": f'[ -x "{sb.repo}/.venv/bin/python" ] && "{sb.repo}/.venv/bin/python" -I -m wsl_t3.cli log notice || true'}]}],
     }}))
     assert hook_rows()[0].split()[0] == "ok"
 

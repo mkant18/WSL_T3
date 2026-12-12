@@ -21,8 +21,11 @@ def _staged(cfg, slug):
     return hits[0]
 
 
-def _changes(d, slug):
-    """Staged artifact -> [(repo-relative path, text)]. Only skill / instruction / hook drafts are auto-applicable."""
+def _changes(d, slug, cfg=None):
+    """Staged artifact -> [(repo-relative path, text)].
+
+    Supports skill, instruction, hook, prompt_practices.yaml, and telemetry_rules.yaml drafts.
+    """
     out = []
     if (d / "SKILL.draft.md").exists():
         t = (d / "SKILL.draft.md").read_text()
@@ -44,8 +47,37 @@ def _changes(d, slug):
         except ValueError as e:
             raise SystemExit(f"hook snippet rejected as unsafe: {e}")
         out.append((f"harness/hooks/{slug}.json", t))
+    if (d / "prompt_practices.yaml").exists():
+        t = (d / "prompt_practices.yaml").read_text()
+        import yaml
+        try:
+            parsed = yaml.safe_load(t)
+        except Exception as e:
+            raise SystemExit(f"prompt_practices.yaml invalid YAML: {e}")
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("practices"), dict):
+            raise SystemExit("prompt_practices.yaml must contain a 'practices' mapping")
+        if cfg is not None:
+            from . import shim_review
+            rev = shim_review.review(cfg, rules_path=d / "prompt_practices.yaml")
+            b = rev.get("budget") or {}
+            if b.get("over") or b.get("over_cap_intents") or b.get("over_cap_pairs") or b.get("ellipsis"):
+                raise SystemExit(f"prompt_practices.yaml failed shim budget lint: {b}")
+        out.append(("harness/prompt_practices.yaml", t))
+    if (d / "telemetry_rules.yaml").exists():
+        t = (d / "telemetry_rules.yaml").read_text()
+        import yaml
+        try:
+            parsed = yaml.safe_load(t)
+        except Exception as e:
+            raise SystemExit(f"telemetry_rules.yaml invalid YAML: {e}")
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("thresholds"), dict):
+            raise SystemExit("telemetry_rules.yaml must contain a 'thresholds' mapping")
+        out.append(("harness/telemetry_rules.yaml", t))
     if not out:
-        raise SystemExit(f"{d.name}: no auto-applicable artifact (need SKILL.draft.md, CLAUDE.md.snippet or hook.settings.snippet.json); apply it manually")
+        raise SystemExit(
+            f"{d.name}: no auto-applicable artifact (need SKILL.draft.md, CLAUDE.md.snippet, "
+            "hook.settings.snippet.json, prompt_practices.yaml or telemetry_rules.yaml); apply it manually"
+        )
     return out
 
 
@@ -95,7 +127,7 @@ def apply(cfg, slug, local_only=False):
     if not SLUG.match(slug):
         raise SystemExit("slug must match [a-z0-9-]+")
     d = _staged(cfg, slug)
-    changes = _changes(d, slug)
+    changes = _changes(d, slug, cfg=cfg)
     meta = _audit_meta(d)  # fail before any worktree/branch exists
     branch = f"upgrade/{slug}"
     if not git(root, "rev-parse", "--verify", "-q", "main", check=False):

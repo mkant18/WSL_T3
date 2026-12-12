@@ -256,6 +256,14 @@ def main(argv=None):
     lc.add_argument("--embedder", choices=["auto", "fastembed", "tfidf"], default=None)
     lc.add_argument("--threshold", type=float, default=None)
     lc.add_argument("--json", action="store_true")
+    ll = lg_sub.add_parser("label", help="record ground-truth polarity label for a telemetry window_hash")
+    ll.add_argument("window_hash")
+    ll.add_argument("polarity", choices=["FRICTION", "WIN", "NEUTRAL"])
+    ll.add_argument("--trigger", default="")
+    ll.add_argument("--split", choices=["dev", "held"], default=None)
+    ll.add_argument("--notes", default="")
+    ll.add_argument("--json", action="store_true")
+    lg_sub.add_parser("notice", help="print 1-line SessionStart notice if a patch is DEGRADED or audit is due")
     au = sub.add_parser("audit", help="prepare or run weekly harness telemetry audit")
     au.add_argument("--prepare", action="store_true")
     au.add_argument("--days", type=int, default=7)
@@ -333,6 +341,65 @@ def main(argv=None):
     m_im.add_argument("--from", dest="src", choices=["claude", "hermes"], required=True)
     m_im.add_argument("--dir", dest="src_dir", default=None)
     m_im.add_argument("--json", action="store_true")
+    sh_opt = sh_sub.add_parser("opt", help="closed-loop bounded prompt-shim optimizer (prepare / finalize)")
+    sh_opt_sub = sh_opt.add_subparsers(dest="shim_opt_cmd", required=True)
+    sho_p = sh_opt_sub.add_parser("prepare", help="build <=4k-token shim optimization packet")
+    sho_p.add_argument("--days", type=int, default=14)
+    sho_p.add_argument("--corpus", default=None)
+    sho_f = sh_opt_sub.add_parser("finalize", help="apply bounded shim edits, gate, and stage")
+    sho_f.add_argument("edits", help="JSON array string or - for stdin")
+    sho_f.add_argument("--days", type=int, default=14)
+    sho_f.add_argument("--epoch", type=int, default=1)
+    sho_f.add_argument("--slug", default=None)
+    sho_f.add_argument("--corpus", default=None)
+    sho_f.add_argument("--dry-run", action="store_true")
+
+    sko = sub.add_parser("skillopt", help="SkillOpt bounded text-space skill optimizer")
+    sko_sub = sko.add_subparsers(dest="skillopt_cmd", required=True)
+    sko_p = sko_sub.add_parser("prepare", help="build <=4k-token SkillOpt packet for a skill")
+    sko_p.add_argument("skill")
+    sko_p.add_argument("--days", type=int, default=14)
+    sko_p.add_argument("--epoch", type=int, default=1)
+    sko_p.add_argument("--corpus", default=None)
+    sko_f = sko_sub.add_parser("finalize", help="apply bounded edits, run strict ratchet gate, and stage")
+    sko_f.add_argument("skill")
+    sko_f.add_argument("edits", help="JSON array string or - for stdin")
+    sko_f.add_argument("--epoch", type=int, default=1)
+    sko_f.add_argument("--corpus", default=None)
+    sko_f.add_argument("--dry-run", action="store_true")
+    sko_l = sko_sub.add_parser("lint", help="zero-cost static skill lint")
+    sko_l.add_argument("skill")
+    sko_e = sko_sub.add_parser("eval", help="evaluate a skill against the dev/held skill corpus")
+    sko_e.add_argument("skill")
+    sko_e.add_argument("--corpus", default=None)
+    sko_s = sko_sub.add_parser("slow", help="epoch-end slow/meta update for a skill")
+    sko_s.add_argument("skill")
+    sko_s.add_argument("guidance", help="longitudinal guidance text or - for stdin")
+    sko_s.add_argument("--epoch", type=int, default=1)
+    sko_s.add_argument("--corpus", default=None)
+    sko_s.add_argument("--dry-run", action="store_true")
+
+    topt = sub.add_parser("telemetry-opt", help="self-improving telemetry detector & threshold optimizer")
+    topt_sub = topt.add_subparsers(dest="topt_cmd", required=True)
+    topt_p = topt_sub.add_parser("prepare", help="build <=4k-token telemetry optimization packet")
+    topt_p.add_argument("--days", type=int, default=7)
+    topt_e = topt_sub.add_parser("eval", help="evaluate current telemetry_rules.yaml precision/recall")
+    topt_e.add_argument("--labels", default=None)
+    topt_f = topt_sub.add_parser("finalize", help="apply bounded telemetry rule edits, gate, and stage")
+    topt_f.add_argument("edits", help="JSON array string or - for stdin")
+    topt_f.add_argument("--epoch", type=int, default=1)
+    topt_f.add_argument("--slug", default=None)
+    topt_f.add_argument("--dry-run", action="store_true")
+
+    slp = sub.add_parser("sleep", help="unified SkillOpt-Sleep self-improvement loop across all 4 pillars")
+    slp.add_argument("--pillar", choices=["all", "skill", "shim", "harness", "telemetry"], default="all")
+    slp.add_argument("--skill", default=None)
+    slp.add_argument("--days", type=int, default=14)
+    slp.add_argument("--epoch", type=int, default=1)
+    slp.add_argument("--prepare", action="store_true", help="build <=4k-token combined sleep packet (default)")
+    slp.add_argument("--no-issues", action="store_true", help="skip filing GitHub issues for DEGRADED patches")
+    slp.add_argument("--dry-run", action="store_true")
+    slp.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
     cfg = config.load()
     if args.cmd == "ingest":
@@ -412,6 +479,18 @@ def main(argv=None):
                 )
             _log(embedder=res["embedder"], candidates=res["candidates"], anchors=res["anchors"],
                  llm_tokens=0, elapsed_ms=elapsed_ms)
+        elif args.log_cmd == "label":
+            from . import telemetry_opt
+            res = telemetry_opt.label_signal(
+                cfg, args.window_hash, args.polarity,
+                true_trigger=args.trigger, split=args.split, notes=args.notes,
+            )
+            print(json.dumps(res, indent=2, default=str) if args.json else f"labeled {res['window_hash']} -> {res['true_polarity']} ({res['split']})")
+        elif args.log_cmd == "notice":
+            from . import sleep as sleepmod
+            msg = sleepmod.session_notice(cfg)
+            if msg:
+                print(msg)
         return 0
     elif args.cmd == "audit":
         if args.prepare:
@@ -530,11 +609,65 @@ def main(argv=None):
             from . import shim_review
             res = shim_review.utilization(cfg, days=args.days)
             print(json.dumps(res, indent=2, default=str) if args.json else shim_review.render_utilization(res))
+        if args.shim_cmd == "opt":
+            from . import shim_opt
+            if args.shim_opt_cmd == "prepare":
+                res = shim_opt.prepare(cfg, days=args.days, corpus_path=Path(args.corpus) if args.corpus else None)
+            else:
+                raw = sys.stdin.read() if args.edits == "-" else args.edits
+                res = shim_opt.finalize(
+                    cfg, raw, days=args.days, epoch=args.epoch, slug=args.slug,
+                    corpus_path=Path(args.corpus) if args.corpus else None, dry_run=args.dry_run,
+                )
+            print(json.dumps(res, indent=2, default=str))
             return 0
         if args.shim_cmd == "clear-cache":
             res = prompt_shim.clear_cache()
             print(f"cleared {res['removed']} rows from {res['path']}")
             return 0
+    elif args.cmd == "skillopt":
+        from . import skillopt
+        if args.skillopt_cmd == "prepare":
+            res = skillopt.prepare(cfg, args.skill, days=args.days, epoch=args.epoch,
+                                   corpus_path=Path(args.corpus) if args.corpus else None)
+        elif args.skillopt_cmd == "finalize":
+            raw = sys.stdin.read() if args.edits == "-" else args.edits
+            res = skillopt.finalize(cfg, args.skill, raw, epoch=args.epoch, dry_run=args.dry_run,
+                                    corpus_path=Path(args.corpus) if args.corpus else None)
+        elif args.skillopt_cmd == "lint":
+            sp = skillopt.skill_path(cfg, args.skill)
+            res = skillopt.lint_skill(args.skill, sp.read_text(), max_tokens=skillopt.skill_token_cap(cfg, args.skill))
+        elif args.skillopt_cmd == "eval":
+            sp = skillopt.skill_path(cfg, args.skill)
+            res = skillopt.evaluate_skill(args.skill, sp.read_text(),
+                                          corpus_path=Path(args.corpus) if args.corpus else None,
+                                          max_tokens=skillopt.skill_token_cap(cfg, args.skill))
+        else:
+            guid = sys.stdin.read() if args.guidance == "-" else args.guidance
+            res = skillopt.slow_update(cfg, args.skill, guid, epoch=args.epoch, dry_run=args.dry_run,
+                                       corpus_path=Path(args.corpus) if args.corpus else None)
+        print(json.dumps(res, indent=2, default=str))
+        return 0
+    elif args.cmd == "telemetry-opt":
+        from . import telemetry_opt
+        if args.topt_cmd == "prepare":
+            res = telemetry_opt.prepare(cfg, days=args.days)
+        elif args.topt_cmd == "eval":
+            rules = telemetry.load_telemetry_rules(cfg)
+            res = telemetry_opt.evaluate_rules(cfg, rules, labels_path=Path(args.labels) if args.labels else None)
+        else:
+            raw = sys.stdin.read() if args.edits == "-" else args.edits
+            res = telemetry_opt.finalize(cfg, raw, epoch=args.epoch, slug=args.slug, dry_run=args.dry_run)
+        print(json.dumps(res, indent=2, default=str))
+        return 0
+    elif args.cmd == "sleep":
+        from . import sleep as sleepmod
+        res = sleepmod.prepare_sleep(
+            cfg, pillar=args.pillar, skill_name=args.skill, days=args.days, epoch=args.epoch,
+            dry_run=args.dry_run, file_issues=not args.no_issues,
+        )
+        print(json.dumps(res, indent=2, default=str))
+        return 0
     elif args.cmd == "memory":
         from . import memory as mem_mod
         g = mem_mod.MemoryGraph()
