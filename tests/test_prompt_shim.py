@@ -51,8 +51,8 @@ def test_layer1_deterministic_intents_and_token_budget():
     assert r_prompt["matched"]
     assert r_prompt["source"] == "yaml"
     assert r_prompt["intents"] == ["create_prompt"]
-    assert r_prompt["active_practices"] == ["delusional_amplifier", "lauren_tan_verification"]
-    assert "Active practices: Delusional Amplifier, Lauren Tan Verification" in r_prompt["text"]
+    assert r_prompt["active_practices"] == ["lauren_tan_verification", "delusional_amplifier"]
+    assert "Active practices: Lauren Tan Verification, Delusional Amplifier" in r_prompt["text"]
     assert r_prompt["tokens"] <= rules["max_injected_tokens"]
 
     r_plan = prompt_shim.evaluate("/plan migrate our auth layer to OAuth2", rules=rules, offline=True)
@@ -147,14 +147,14 @@ def test_layer2_jev_fallback_cache_and_contradiction(monkeypatch, tmp_path):
     assert len(calls) == 1
     assert r_l2["matched"] and r_l2["source"] == "jev"
     assert r_l2["intents"] == ["create_prompt"]
-    assert r_l2["active_practices"] == ["delusional_amplifier", "lauren_tan_verification"]
+    assert r_l2["active_practices"] == ["lauren_tan_verification", "delusional_amplifier"]
     assert r_l2["jev"]["cache"] == "miss"
 
     # 3. Repeat prompt hits L2 SQLite cache (still 1 HTTP call total)
     r_cached = prompt_shim.evaluate(nl_prompt, rules=rules)
     assert len(calls) == 1
     assert r_cached["jev"]["cache"] == "hit"
-    assert r_cached["active_practices"] == ["delusional_amplifier", "lauren_tan_verification"]
+    assert r_cached["active_practices"] == ["lauren_tan_verification", "delusional_amplifier"]
 
     # 4. Contradiction still strips practice on Jev-matched prompt
     nl_no_delus = "Help me word instructions for a background agent, don't make it delusional"
@@ -266,7 +266,7 @@ def test_enable_disable_manipulation(tmp_path):
     prompt_shim.set_enabled("delusional_amplifier", True, path=rpath)
     rules = prompt_shim.load_rules(rpath)
     res2 = prompt_shim.evaluate("Create a prompt for triage", rules=rules, offline=True)
-    assert res2["active_practices"] == ["delusional_amplifier", "lauren_tan_verification"]
+    assert res2["active_practices"] == ["lauren_tan_verification", "delusional_amplifier"]
 
 
 def test_multihost_harness_install_and_preservation(tmp_path, monkeypatch):

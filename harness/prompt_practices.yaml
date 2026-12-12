@@ -18,9 +18,10 @@ settings:
 practices:
   delusional_amplifier:
     enabled: true
+    priority: 60
     title: Delusional Amplifier
     instruction: >-
-      Name the one timid axis (speed, tokens, simplicity, ergonomics,
+      Name the timid axis (speed, tokens, simplicity, ergonomics,
       reliability); re-aim 10x-100x, no bloat; lock 1-3 invariants.
     opt_out_patterns:
       - '\b(no|not|non[- ]?|don''?t|do\s+not|skip|without|avoid|drop)\s+(?:(?:want|need|make|making)\s+(?:it\s+|this\s+|the\s+prompt\s+)?(?:to\s+)?)?(?:be\s+)?delusional\b'
@@ -28,31 +29,34 @@ practices:
 
   lauren_tan_verification:
     enabled: true
+    priority: 85
     title: Lauren Tan Verification
     instruction: >-
       Require a scripted, runnable end-to-end loop on the real surface with
-      durable proof (logs/screenshots/state), isolated side effects, and
-      teardown; encode recurring failures as deterministic checks.
+      durable proof (logs/screenshots/state), isolated side effects, teardown;
+      encode recurring failures as deterministic checks.
     opt_out_patterns:
       - '\b(no|skip|without|omit|drop|don''?t\s+(?:include|add|want|need|use)|do\s+not\s+(?:include|add|want|need|use))\s+(?:lauren\s+tan\s+)?verif(y|ication)\b'
 
   plan_invariants_and_gate:
     enabled: true
+    priority: 90
     title: Plan Invariants & Objective Gate
     instruction: >-
-      Lock explicit invariants, state blast radius and reversibility, and end
-      with an objective, runnable verification gate (command + expected output)
-      that proves success without self-reporting.
+      Lock invariants, state blast radius and reversibility, and end with an
+      objective, runnable verification gate (command + expected output) proving
+      success without self-reporting.
     opt_out_patterns:
       - '\b(no|skip|without|omit)\s+(verification\s+)?gate\b'
       - '\b(quick|rough)\s+sketch\s+only\b'
 
   skill_router_discipline:
     enabled: true
+    priority: 90
     title: Skill Routing Discipline
     instruction: >-
       Never guess skill names. Call `skill_route` with `{task}` first; honor
-      `needs_skill:false` and `degraded:true`; `skill_load` only after it
+      `needs_skill:false` / `degraded:true`; `skill_load` only after it
       clears the gate.
     opt_out_patterns:
       - '\b(skip|bypass|ignore|without)\s+skill[-_ ]?rout(e|er|ing)\b'

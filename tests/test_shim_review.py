@@ -22,6 +22,19 @@ def test_budget_flags_over_limit_practice():
     assert shim_review.budget(_rules())["over"] == []
 
 
+def test_budget_flags_intent_over_cap_and_rendered_overflow():
+    r = _rules()
+    r["practices"]["delusional_amplifier"]["instruction"] = "word " * 150
+    r["practices"]["plan_invariants_and_gate"]["instruction"] = "word " * 150
+    b = shim_review.budget(r)
+    assert "create_plan" in b["over_cap_intents"]
+    assert b["untrimmed_worst_case_tokens"] > b["cap"]
+    assert b["rendered_worst_case_tokens"] <= b["cap"]
+    assert b["truncated"] == []
+    assert any(x["kind"] == "budget" and x["target"] == "create_plan" for x in shim_review.findings(b, None, None, None, r))
+    assert shim_review.budget(_rules())["over_cap_intents"] == []
+
+
 def test_replay_precision_and_negated():
     rows = [
         {"intent": "create_plan", "label": "pos", "text": "create a plan to refactor the auth module"},

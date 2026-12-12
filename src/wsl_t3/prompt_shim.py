@@ -128,6 +128,7 @@ def load_rules(path: Path | None = None) -> dict[str, Any]:
         practices[pid] = {
             "id": pid,
             "enabled": bool(spec.get("enabled", True)),
+            "priority": int(spec.get("priority", 50)),
             "title": str(spec.get("title") or pid),
             "instruction": str(spec.get("instruction") or "").strip(),
             "opt_out_re": _compile_list(spec.get("opt_out_patterns"), f"practices.{pid}.opt_out_patterns"),
@@ -473,11 +474,9 @@ def filter_opt_outs(prompt: str, practice_ids: list[str], rules: dict[str, Any])
     return active, suppressed
 
 
-def render_injection(intents: list[str], active_practices: list[dict[str, Any]], max_tokens: int) -> str:
-    """Render concise <prompt-best-practices> block within max_tokens."""
-    if not active_practices:
-        return ""
-    titles = ", ".join(p["title"] for p in active_practices)
+def _render_block(intents: list[str], practices: list[dict[str, Any]]) -> str:
+    """Render the <prompt-best-practices> block for exactly these practices, in the given order."""
+    titles = ", ".join(p["title"] for p in practices)
     header = (
         "<prompt-best-practices>\n"
         f"Matched intents: {', '.join(intents)}.\n"
@@ -485,25 +484,30 @@ def render_injection(intents: list[str], active_practices: list[dict[str, Any]],
         f"Begin your reply with one concise line: `Active practices: {titles}`.\n"
     )
     footer = "</prompt-best-practices>"
-    lines = [f"- {p['title']}: {p['instruction']}" for p in active_practices]
-    block = header + "\n".join(lines) + "\n" + footer
-    if tokmod.count(block) <= max_tokens:
-        return block
+    lines = [f"- {p['title']}: {p['instruction']}" for p in practices]
+    return header + "\n".join(lines) + "\n" + footer
 
-    # Trim instructions proportionally if user edited a very verbose practice
-    trimmed: list[str] = []
-    budget = max(40, max_tokens - tokmod.count(header + footer) - 4)
-    per_item = max(16, budget // max(1, len(active_practices)))
-    for p in active_practices:
-        prefix = f"- {p['title']}: "
-        body = p["instruction"]
-        words = body.split()
-        cur = prefix + body
-        while words and tokmod.count(cur) > per_item:
-            words.pop()
-            cur = prefix + " ".join(words) + "..."
-        trimmed.append(cur)
-    return header + "\n".join(trimmed) + "\n" + footer
+
+def pack_practices(intents: list[str], active_practices: list[dict[str, Any]], max_tokens: int) -> list[dict[str, Any]]:
+    """Priority-ordered whole-practice packing.
+
+    Practices are tried in (-priority, original order) order; each is kept whole only if the rendered block still
+    fits max_tokens. A practice that does not fit is dropped entirely, never cut mid-sentence. The returned list is
+    in the same priority order used for rendering.
+    """
+    ordered = sorted(active_practices, key=lambda p: -int(p.get("priority", 50)))  # sort is stable
+    chosen: list[dict[str, Any]] = []
+    for p in ordered:
+        candidate = chosen + [p]
+        if tokmod.count(_render_block(intents, candidate)) <= max_tokens:
+            chosen = candidate
+    return chosen
+
+
+def render_injection(intents: list[str], active_practices: list[dict[str, Any]], max_tokens: int) -> str:
+    """Render the concise <prompt-best-practices> block: whole practices only, priority-packed into max_tokens."""
+    chosen = pack_practices(intents, active_practices, max_tokens)
+    return _render_block(intents, chosen) if chosen else ""
 
 
 def evaluate(
@@ -551,6 +555,7 @@ def evaluate(
             "l2_intents": [],
             "active_practices": [],
             "suppressed_practices": [],
+            "budget_dropped_practices": [],
             "text": "",
             "tokens": 0,
             "source": "none",
@@ -563,7 +568,10 @@ def evaluate(
         cand_pids.extend(rules["intents"][iid]["practices"])
 
     active, suppressed = filter_opt_outs(text, cand_pids, rules)
-    rendered = render_injection(all_intents, active, rules["max_injected_tokens"])
+    packed = pack_practices(all_intents, active, rules["max_injected_tokens"])
+    rendered = _render_block(all_intents, packed) if packed else ""
+    kept = {p["id"] for p in packed}
+    dropped = [p["id"] for p in active if p["id"] not in kept]
     source = (
         "yaml+jev" if (l1_intents and l2_intents)
         else ("yaml" if l1_intents else "jev")
@@ -573,9 +581,10 @@ def evaluate(
         "intents": all_intents,
         "l1_intents": l1_intents,
         "l2_intents": l2_intents,
-        "active_practices": [p["id"] for p in active],
-        "active_titles": [p["title"] for p in active],
+        "active_practices": [p["id"] for p in packed],
+        "active_titles": [p["title"] for p in packed],
         "suppressed_practices": suppressed,
+        "budget_dropped_practices": dropped,
         "text": rendered,
         "tokens": tokmod.count(rendered) if rendered else 0,
         "source": source,
@@ -618,6 +627,7 @@ def _empty_result(source: str, t0: float) -> dict[str, Any]:
         "active_practices": [],
         "active_titles": [],
         "suppressed_practices": [],
+        "budget_dropped_practices": [],
         "text": "",
         "tokens": 0,
         "source": source,

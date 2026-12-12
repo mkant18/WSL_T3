@@ -26,11 +26,39 @@ def inject_log_path(cfg: dict) -> Path:
 
 
 def budget(rules: dict[str, Any]) -> dict[str, Any]:
-    per = {k: tokens.count(p["instruction"]) for k, p in rules["practices"].items()}
-    every = [dict(p, id=k) for k, p in rules["practices"].items() if p.get("enabled", True)]
-    worst = tokens.count(prompt_shim.render_injection(list(rules["intents"]), every, 10**6)) if every else 0
-    return {"practice_tokens": per, "over": sorted(k for k, n in per.items() if n > PRACTICE_MAX_TOKENS),
-            "worst_case_tokens": worst, "cap": rules["max_injected_tokens"]}
+    """Static budget lint. `cap` is the injection budget. Untrimmed figures render every enabled practice with no cap;
+    rendered figures use the real priority-packed render at `cap`, which never cuts a practice mid-sentence."""
+    prac, cap = rules["practices"], rules["max_injected_tokens"]
+    intents = list(rules["intents"])
+    per = {k: tokens.count(p["instruction"]) for k, p in prac.items()}
+    enabled = [dict(p, id=k) for k, p in prac.items() if p.get("enabled", True)]
+    untrimmed = tokens.count(prompt_shim.render_injection(intents, enabled, 10**6)) if enabled else 0
+    rendered = prompt_shim.render_injection(intents, enabled, cap) if enabled else ""
+    packed = {p["id"] for p in prompt_shim.pack_practices(intents, enabled, cap)}
+    dropped = [p["id"] for p in enabled if p["id"] not in packed]
+    per_intent = {}
+    for iid, intent in rules["intents"].items():
+        if not intent.get("enabled", True):
+            continue
+        ps = [dict(prac[k], id=k) for k in intent["practices"] if k in prac and prac[k].get("enabled", True)]
+        per_intent[iid] = tokens.count(prompt_shim.render_injection([iid], ps, 10**6)) if ps else 0
+    over = sorted(k for k, n in per.items() if n > PRACTICE_MAX_TOKENS)
+    # Verifier: every rendered practice must appear verbatim as a whole line (never cut mid-sentence).
+    truncated = [p["id"] for p in enabled if p["id"] in packed
+                 and f"- {p['title']}: {p['instruction']}" not in rendered]
+    return {
+        "practice_tokens": per,
+        "over": over,
+        "over_40_practices": over,
+        "cap": cap,
+        "untrimmed_worst_case_tokens": untrimmed,
+        "worst_case_tokens": untrimmed,
+        "rendered_worst_case_tokens": tokens.count(rendered) if rendered else 0,
+        "dropped_worst_case": dropped,
+        "per_intent_tokens": per_intent,
+        "over_cap_intents": sorted(i for i, n in per_intent.items() if n > cap),
+        "truncated": truncated,
+    }
 
 
 def load_corpus(path: Path | None = None) -> list[dict[str, Any]]:
@@ -135,9 +163,15 @@ def findings(b: dict, rp: dict | None, inj: dict | None, eff: dict | None, rules
     for k in b["over"]:
         f.append({"kind": "budget", "target": k, "lever": "instruction",
                   "msg": f"{k} is {b['practice_tokens'][k]} tokens (> {PRACTICE_MAX_TOKENS}); trim"})
-    if b["worst_case_tokens"] > b["cap"]:
+    for iid in b["over_cap_intents"]:
+        f.append({"kind": "budget", "target": iid, "lever": "instruction",
+                  "msg": f"{iid} untrimmed worst-case {b['per_intent_tokens'][iid]} > cap {b['cap']}; trim or split its practices"})
+    if b["rendered_worst_case_tokens"] > b["cap"]:
         f.append({"kind": "budget", "target": "injection", "lever": "instruction",
-                  "msg": f"untrimmed worst-case injection {b['worst_case_tokens']} > cap {b['cap']}; render truncates the tail"})
+                  "msg": f"rendered worst-case injection {b['rendered_worst_case_tokens']} > cap {b['cap']}"})
+    for k in b["truncated"]:
+        f.append({"kind": "budget", "target": k, "lever": "instruction",
+                  "msg": f"{k} is cut mid-sentence in the rendered injection"})
     if rp:
         for iid, c in rp["intents"].items():
             if c["precision"] is not None and c["precision"] < MIN_PRECISION:
@@ -199,7 +233,9 @@ def audit_block(cfg: dict, days: int = 14, max_tokens: int = 200) -> str:
 def render_text(r: dict[str, Any]) -> str:
     b, rp, inj = r["budget"], r["replay"], r["injection"]
     out = [f"shim review ({r['days']}d)",
-           f"budget: untrimmed worst-case {b['worst_case_tokens']}/{b['cap']} tokens; over-40: {', '.join(b['over']) or 'none'}",
+           f"budget: rendered worst-case {b['rendered_worst_case_tokens']}/{b['cap']} tokens "
+           f"(untrimmed {b['untrimmed_worst_case_tokens']}); priority-dropped: {', '.join(b['dropped_worst_case']) or 'none'}; "
+           f"over-40: {', '.join(b['over']) or 'none'}",
            f"replay: FP on negatives={rp['false_positives']} negated_fired={rp['negated_fired']} skipped_rows={rp['skipped_rows']}"]
     for iid, c in rp["intents"].items():
         out.append(f"  {iid}: P={c['precision']} R={c['recall']} (pos={c['n_pos']})")
