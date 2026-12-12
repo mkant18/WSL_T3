@@ -155,3 +155,45 @@ def test_silent_hook_gaps_and_behavioral_adherence(cfg, tmp_path):
     assert util["adherence"]["docs_before_api"] == {"checked": 1, "adhered": 1, "rate": 1.0}
     assert util["adherence"]["repro_first"] == {"checked": 1, "adhered": 0, "rate": 0.0}
     assert util["adherence"]["prove_it_works"] == {"checked": 1, "adhered": 1, "rate": 1.0}
+
+
+def test_doctor_context7_follows_yaml_disabled_flag(cfg, tmp_path, monkeypatch):
+    # A context7 declaration disabled in harness/mcp_servers.yaml is not managed, so doctor must not warn about it.
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("WSL_T3_DISABLE_CLAUDE_CLI", "1")
+    mcp_file = tmp_path / "mcp_servers.yaml"
+    mcp_file.write_text(yaml.safe_dump({"version": 1, "servers": {"context7": {"enabled": False, "command": "npx", "args": []}}}))
+    cfg["paths"]["mcp_servers"] = mcp_file
+    rows = doctor.checks(cfg, offline=True)
+    assert not [r for r in rows if r[0] == "mcp context7"], rows
+
+
+def test_load_mcp_servers_rejects_non_list_args_without_crashing(cfg, tmp_path):
+    f = tmp_path / "mcp_bad.yaml"
+    f.write_text(
+        "version: 1\nservers:\n"
+        "  bad_num:\n    command: x\n    args: 5\n"
+        "  bad_str:\n    command: y\n    args: '-y pkg'\n"
+        "  good:\n    command: z\n    args: ['--serve']\n"
+    )
+    cfg["paths"]["mcp_servers"] = f
+    loaded = harness.load_mcp_servers(cfg)
+    assert set(loaded) == {"good"}
+    assert loaded["good"]["args"] == ["--serve"]
+
+
+def test_load_mcp_servers_skips_incomplete_doppler_block_with_warning(cfg, tmp_path, capsys):
+    f = tmp_path / "mcp_doppler.yaml"
+    f.write_text(
+        "version: 1\nservers:\n"
+        "  no_config:\n    command: a\n    args: ['--x']\n    doppler: {project: p}\n"
+        "  no_project:\n    command: b\n    args: ['--y']\n    doppler: {config: dev}\n"
+        "  good:\n    command: c\n    args: ['--z']\n"
+    )
+    cfg["paths"]["mcp_servers"] = f
+    loaded = harness.load_mcp_servers(cfg)
+    # Never run unwrapped (the wrapped command is what injects the secret): skip instead.
+    assert set(loaded) == {"good"}
+    assert loaded["good"]["command"] == "c"
+    err = capsys.readouterr().err
+    assert "'no_config'" in err and "'no_project'" in err and "skipped" in err

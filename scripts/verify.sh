@@ -418,19 +418,23 @@ import json, sys; d = json.load(sys.stdin)
 print('shim verify:', d)
 assert d['ok'], d"
 WSL_T3_MEMORY_DB="$SANDBOX/memory.db" uv run --quiet python - <<'PY'
-import json, os, subprocess, sys
+import json, os, subprocess, sys, uuid
 from pathlib import Path
 # 1. Verify enriched telemetry logging across all 5 host adapters
 state_dir = Path(os.environ["WSL_T3_STATE_DIR"])
 log_file = state_dir / "shim_inject.jsonl"
 if log_file.exists():
     log_file.unlink()
+# Session ids must be unique per run: the shim's session-dedup DB lives outside the sandbox and would
+# otherwise suppress output for ids it remembers from a previous run.
+run_tag = uuid.uuid4().hex[:12]
+sid = {h: f"g3o-{h}-{run_tag}" for h in ("claude", "codex", "antigravity", "hermes", "pi")}
 payloads = {
-    "claude": {"prompt": "Create a plan for auth", "session_id": "g3o-c", "cwd": "/tmp/wsl_t3"},
-    "codex": {"prompt": "Create a plan for auth", "session_id": "g3o-x", "cwd": "/tmp/wsl_t3"},
-    "antigravity": {"lastUserInput": "Create a plan for auth", "invocationNum": 0, "session_id": "g3o-a", "cwd": "/tmp/wsl_t3"},
-    "hermes": {"extra": {"user_message": "Create a plan for auth"}, "session_id": "g3o-h", "cwd": "/tmp/wsl_t3"},
-    "pi": {"prompt": "Create a plan for auth", "session_id": "g3o-p", "cwd": "/tmp/wsl_t3"},
+    "claude": {"prompt": "Create a plan for auth", "session_id": sid["claude"], "cwd": "/tmp/wsl_t3"},
+    "codex": {"prompt": "Create a plan for auth", "session_id": sid["codex"], "cwd": "/tmp/wsl_t3"},
+    "antigravity": {"lastUserInput": "Create a plan for auth", "invocationNum": 0, "session_id": sid["antigravity"], "cwd": "/tmp/wsl_t3"},
+    "hermes": {"extra": {"user_message": "Create a plan for auth"}, "session_id": sid["hermes"], "cwd": "/tmp/wsl_t3"},
+    "pi": {"prompt": "Create a plan for auth", "session_id": sid["pi"], "cwd": "/tmp/wsl_t3"},
 }
 for host, pl in payloads.items():
     r = subprocess.run([sys.executable, "-m", "wsl_t3.prompt_shim", "--host", host, "--offline"],

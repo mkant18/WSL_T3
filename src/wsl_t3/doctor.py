@@ -391,16 +391,15 @@ def checks(cfg, offline=False):
         cm_status, cm_detail = "fail", f"check error: {str(e)[:100]}"
     add("plugin context-mode", cm_status == "ok", cm_detail, warn=(cm_status == "warn"))
     for name, fn in (("skill ponytail", _ponytail_check), ("skills mattpocock", _mattpocock_check),
-                     ("cli ast-grep", _ast_grep_check), ("mcp context7", _context7_check),
+                     ("cli ast-grep", _ast_grep_check),
                      ("hooks guardrails", _guardrail_hooks_check)):
         try:
             ok, detail = fn()
         except Exception as e:  # a stack check must never crash doctor
             ok, detail = False, f"check error: {str(e)[:100]}"
         add(name, ok, detail, warn=True)
+    # Managed MCP servers (context7 included) are checked from harness/mcp_servers.yaml, so a disabled or host-restricted declaration is honored.
     for sid, spec in harness.load_mcp_servers(cfg).items():
-        if sid == "context7":
-            continue
         try:
             ok, detail = _mcp_server_check(sid, spec)
         except Exception as e:

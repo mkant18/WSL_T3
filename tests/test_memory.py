@@ -89,3 +89,122 @@ def test_memory_mcp_stdio_roundtrip(tmp_path):
     search_hits = json.loads(resps[3]["result"]["content"][0]["text"])
     assert len(search_hits) == 1 and search_hits[0]["level"] == "L0"
     assert resps[4]["result"]["isError"] is True
+
+
+def test_secret_generic_assignment_bypasses_rejected(tmp_path):
+    g = memory.MemoryGraph(tmp_path / "memory.db")
+    # env-style names (underscore-prefixed) and values with punctuation must be rejected
+    for leaked in (
+        "OPENAI_API_KEY=abcdef1234567890wxyz",
+        "export STRIPE_SECRET_KEY=abcdefghijklmnop1234",
+        "password: Hunter2!Secret99",
+    ):
+        assert memory.contains_secret(leaked), leaked
+        with pytest.raises(memory.SecretRejectedError):
+            g.add_observation(g.upsert_entity("creds")["id"], leaked)
+
+
+def test_secret_in_metadata_fields_rejected(tmp_path):
+    g = memory.MemoryGraph(tmp_path / "memory.db")
+    with pytest.raises(memory.SecretRejectedError):
+        g.upsert_entity("meta", source_session="ghp_123456789012345678901234567890")
+    e = g.upsert_entity("meta2")
+    with pytest.raises(memory.SecretRejectedError):
+        g.add_observation(e["id"], "safe fact", source_session="ghp_123456789012345678901234567890")
+
+
+def test_supersede_already_superseded_observation_rejected(tmp_path):
+    g = memory.MemoryGraph(tmp_path / "memory.db")
+    e = g.upsert_entity("topic")
+    first = g.add_observation(e["id"], "version one")
+    g.supersede_observation(first["id"], "version two")
+    with pytest.raises(ValueError):
+        g.supersede_observation(first["id"], "version three")
+    active = g.detail(e["id"], include_superseded=False)["observations"]
+    assert [o["fact"] for o in active] == ["version two"]
+
+
+def test_prune_does_not_drop_entity_with_fresh_relation(tmp_path):
+    import sqlite3
+    g = memory.MemoryGraph(tmp_path / "memory.db")
+    old = g.upsert_entity("old-hub")
+    other = g.upsert_entity("other")
+    conn = sqlite3.connect(str(g.path))
+    conn.execute("UPDATE entities SET updated_ts = 1.0 WHERE id = ?", (old["id"],))
+    conn.commit()
+    conn.close()
+    g.add_relation(other["id"], "links_to", old["id"])
+    res = g.prune(stale_days=90)
+    assert old["id"] not in res["entity_ids"]
+    assert g.detail(old["id"])["entity"]["valid_to"] is None
+
+
+def test_import_skips_symlink_escaping_base_dir(tmp_path):
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "private.md").write_text("# Private\nPersonal notes outside the import dir.\n")
+    (notes / "clean.md").write_text("# Architecture\nAlways use uv instead of pip.\n")
+    (notes / "link.md").symlink_to(outside / "private.md")
+    g = memory.MemoryGraph(tmp_path / "memory.db")
+    res = g.import_markdown_dir(notes, source_host="claude")
+    assert res["imported"] == 1
+    assert g.search("Personal notes") == []
+
+
+def test_mcp_tool_type_error_does_not_crash_server(tmp_path):
+    db = tmp_path / "mcp_memory.db"
+    reqs = [
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "memory_search", "arguments": {"query": "x", "limit": None},
+        }},
+        {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+    ]
+    env = {**__import__("os").environ, "WSL_T3_MEMORY_DB": str(db)}
+    r = subprocess.run(
+        [sys.executable, "-m", "wsl_t3.memory_mcp"],
+        input="\n".join(json.dumps(x) for x in reqs) + "\n",
+        capture_output=True, text=True, env=env, timeout=15,
+    )
+    resps = [json.loads(line) for line in r.stdout.splitlines() if line.strip()]
+    assert [x["id"] for x in resps] == [1, 2]
+    assert resps[0]["result"]["isError"] is True
+
+
+def test_mcp_malformed_json_gets_parse_error_response(tmp_path):
+    db = tmp_path / "mcp_memory.db"
+    env = {**__import__("os").environ, "WSL_T3_MEMORY_DB": str(db)}
+    r = subprocess.run(
+        [sys.executable, "-m", "wsl_t3.memory_mcp"],
+        input='{"jsonrpc": "2.0", "id": 1, "method": \nnot json\n',
+        capture_output=True, text=True, env=env, timeout=15,
+    )
+    resps = [json.loads(line) for line in r.stdout.splitlines() if line.strip()]
+    assert len(resps) == 2
+    assert all(x["id"] is None and x["error"]["code"] == -32700 for x in resps)
+
+
+@pytest.mark.parametrize("sub", ["overview", "traverse"])
+def test_memory_cli_unknown_entity_prints_one_line_error(tmp_path, monkeypatch, capsys, sub):
+    from wsl_t3 import cli
+
+    monkeypatch.setenv("WSL_T3_MEMORY_DB", str(tmp_path / "memory.db"))
+    monkeypatch.setenv("WSL_T3_STATE_DIR", str(tmp_path / "state"))
+    rc = cli.main(["memory", sub, "project:does-not-exist"])
+    out, err = capsys.readouterr()
+    assert rc != 0
+    assert "Traceback" not in err and out == ""
+    assert len(err.strip().splitlines()) == 1 and "unknown entity_id" in err
+
+
+def test_import_markdown_dir_skips_secret_named_file_and_continues(tmp_path):
+    src = tmp_path / "notes"
+    src.mkdir()
+    # The file name itself carries a credential pattern: the entity name is guarded on write.
+    (src / "sk-proj-1234567890abcdefghijklmnop.md").write_text("# Benign body\nplain fact")
+    (src / "b_ok.md").write_text("# Useful note\nsome plain fact")
+    g = memory.MemoryGraph(tmp_path / "memory.db")
+    res = g.import_markdown_dir(src, source_host="claude")
+    assert res["imported"] == 1 and res["skipped_secret"] == 1
+    assert [e["name"] for e in g.search("Useful")] == ["b_ok"]

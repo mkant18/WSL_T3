@@ -26,7 +26,7 @@ _SECRET_PATTERNS = [
     re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b"),
     re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |PGP |DSA )?PRIVATE KEY-----"),
     re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{20,}\b"),
-    re.compile(r"(?i)\b(?:api[_-]?key|auth[_-]?token|access[_-]?token|secret[_-]?key|password|passwd)\s*[:=]\s*['\"]?[A-Za-z0-9._/+-]{12,}['\"]?"),
+    re.compile(r"(?i)\b[A-Za-z0-9_-]*?(?:api[_-]?key|auth[_-]?token|access[_-]?token|secret[_-]?key|password|passwd)\s*[:=]\s*['\"]?[^\s'\"]{12,}['\"]?"),
 ]
 
 
@@ -170,7 +170,7 @@ class MemoryGraph:
         source_host: str = "",
         source_session: str = "",
     ) -> dict[str, Any]:
-        _guard_secrets(name, summary, entity_id or "", scope)
+        _guard_secrets(name, summary, entity_id or "", scope, entity_type, source_host, source_session)
         eid = normalize_id(entity_id or name, entity_type)
         now = time.time()
         clean_summary = " ".join((summary or "").split())[:400]
@@ -212,7 +212,7 @@ class MemoryGraph:
         evidence: str = "",
         source_host: str = "",
     ) -> dict[str, Any]:
-        _guard_secrets(src_id, rel_type, dst_id, evidence)
+        _guard_secrets(src_id, rel_type, dst_id, evidence, source_host)
         rt = re.sub(r"[^a-z0-9_-]+", "_", (rel_type or "").strip().lower()).strip("_")
         if not rt:
             raise ValueError("rel_type must be non-empty")
@@ -223,6 +223,8 @@ class MemoryGraph:
                 for eid in (src_id, dst_id):
                     if not conn.execute("SELECT 1 FROM entities WHERE id = ?", (eid,)).fetchone():
                         raise ValueError(f"unknown entity_id: {eid!r}; upsert entity first")
+                # A relation is activity: keep both endpoints fresh so prune() never drops a live hub.
+                conn.execute("UPDATE entities SET updated_ts = ? WHERE id IN (?, ?)", (now, src_id, dst_id))
                 existing = conn.execute(
                     "SELECT id FROM relations WHERE src_id = ? AND rel_type = ? AND dst_id = ? AND valid_to IS NULL",
                     (src_id, rt, dst_id),
@@ -256,7 +258,7 @@ class MemoryGraph:
         source_host: str = "",
         source_session: str = "",
     ) -> dict[str, Any]:
-        _guard_secrets(entity_id, fact)
+        _guard_secrets(entity_id, fact, source_host, source_session)
         clean_fact = " ".join((fact or "").split()).strip()
         if not clean_fact:
             raise ValueError("fact must be non-empty")
@@ -297,7 +299,7 @@ class MemoryGraph:
         source_host: str = "",
         source_session: str = "",
     ) -> dict[str, Any]:
-        _guard_secrets(new_fact, reason)
+        _guard_secrets(new_fact, reason, source_host, source_session)
         clean_fact = " ".join((new_fact or "").split()).strip()
         if not clean_fact:
             raise ValueError("new_fact must be non-empty")
@@ -308,6 +310,8 @@ class MemoryGraph:
                 old = conn.execute("SELECT * FROM observations WHERE id = ?", (int(obs_id),)).fetchone()
                 if not old:
                     raise ValueError(f"unknown observation id: {obs_id}")
+                if old["valid_to"] is not None:
+                    raise ValueError(f"observation {obs_id} is already superseded; supersede its current successor instead")
                 note_fact = f"{clean_fact} [supersedes #{obs_id}: {reason}]" if reason else clean_fact
                 cur = conn.execute(
                     """
@@ -573,7 +577,11 @@ class MemoryGraph:
         imported, skipped_secret = 0, 0
         if not base.is_dir():
             return {"imported": 0, "skipped_secret": 0, "source": str(base)}
+        base_resolved = base.resolve()
         for md in sorted(base.rglob("*.md")):
+            # Skip symlinks whose target escapes the import dir (e.g. planted links to private files).
+            if not md.resolve().is_relative_to(base_resolved):
+                continue
             try:
                 text = md.read_text(encoding="utf-8", errors="replace").strip()
             except OSError:
@@ -584,14 +592,19 @@ class MemoryGraph:
                 skipped_secret += 1
                 continue
             first_line = next((l.lstrip("# ").strip() for l in text.splitlines() if l.strip()), md.stem)
-            ent = self.upsert_entity(
-                name=md.stem,
-                entity_type="note",
-                summary=first_line[:MAX_L0_SUMMARY_CHARS],
-                scope=scope,
-                source_host=source_host,
-            )
-            self.add_observation(ent["id"], text[:1000], source_host=source_host)
+            try:
+                ent = self.upsert_entity(
+                    name=md.stem,
+                    entity_type="note",
+                    summary=first_line[:MAX_L0_SUMMARY_CHARS],
+                    scope=scope,
+                    source_host=source_host,
+                )
+                self.add_observation(ent["id"], text[:1000], source_host=source_host)
+            except SecretRejectedError:
+                # e.g. a file name carrying a credential pattern: skip this file, keep importing the rest.
+                skipped_secret += 1
+                continue
             imported += 1
         return {"imported": imported, "skipped_secret": skipped_secret, "source": str(base)}
 

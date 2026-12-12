@@ -483,13 +483,20 @@ def load_mcp_servers(cfg) -> dict:
         cmd = str(spec.get("command") or "").strip()
         if not cmd:
             continue
+        if not isinstance(spec.get("args") or [], list) or not isinstance(spec.get("hosts") or [], list):
+            _warn(f"mcp_servers.yaml: server {sid!r} needs list-valued args and hosts; skipped")
+            continue
+        doppler = spec.get("doppler") if isinstance(spec.get("doppler"), dict) else None
+        if spec.get("doppler") is not None and not (doppler and doppler.get("project") and doppler.get("config")):
+            # An incomplete doppler block would run the command unwrapped, without its secret: skip the server.
+            _warn(f"mcp_servers.yaml: server {sid!r} has a doppler block without project and config; skipped")
+            continue
         args = [str(a) for a in (spec.get("args") or [])]
         env = {str(k): str(v) for k, v in (spec.get("env") or {}).items()} if isinstance(spec.get("env"), dict) else {}
         cmd = _replace_root(cmd, root)
         args = _replace_root(args, root)
         env = _replace_root(env, root)
-        doppler = spec.get("doppler") if isinstance(spec.get("doppler"), dict) else None
-        if doppler and doppler.get("project") and doppler.get("config"):
+        if doppler:
             args = ["run", "-p", str(doppler["project"]), "-c", str(doppler["config"]), "--", cmd, *args]
             cmd = "doppler"
         hosts = [str(h) for h in (spec.get("hosts") or MCP_HOSTS) if str(h) in MCP_HOSTS]

@@ -9,7 +9,7 @@ import json
 import sys
 from typing import Any
 
-from .memory import MemoryGraph, SecretRejectedError
+from .memory import MemoryGraph
 
 SERVER_INFO = {"name": "wsl-t3-memory", "version": "0.1.0"}
 PROTOCOL_VERSION = "2024-11-05"
@@ -233,7 +233,7 @@ def handle_request(graph: MemoryGraph, msg: dict[str, Any]) -> dict[str, Any] | 
                     "isError": False,
                 },
             }
-        except (SecretRejectedError, ValueError, KeyError) as e:
+        except Exception as e:  # bad argument types (TypeError), sqlite errors, etc. must not kill the stdio loop
             return {
                 "jsonrpc": "2.0",
                 "id": mid,
@@ -258,10 +258,12 @@ def main() -> int:
         try:
             msg = json.loads(line)
         except ValueError:
-            continue
-        if not isinstance(msg, dict):
-            continue
-        resp = handle_request(graph, msg)
+            resp = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
+        else:
+            if not isinstance(msg, dict):
+                resp = {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request"}}
+            else:
+                resp = handle_request(graph, msg)
         if resp is not None:
             sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
             sys.stdout.flush()

@@ -864,3 +864,22 @@ def test_ponytail_opt_out_does_not_fire_on_plain_mentions():
     res = prompt_shim.evaluate("what port does the ponytail service listen on", rules=rules, offline=True,
                                mode_override="off")
     assert "ponytail_default" in res["active_practices"]
+
+
+def test_silent_gap_does_not_credit_other_host_for_same_prompt(tmp_path):
+    # A turn logged by one host must not mark an identical prompt on a different host as delivered.
+    import hashlib
+    prompt = "Create a plan for auth"
+    sha = hashlib.sha1(prompt.encode("utf-8", "replace")).hexdigest()[:12]
+    codex_dir = tmp_path / "codex"
+    codex_dir.mkdir()
+    (codex_dir / "rollout-abc.jsonl").write_text(json.dumps({"message": {"role": "user", "content": prompt}}) + "\n")
+    projects = tmp_path / "claude_proj"
+    projects.mkdir()
+    rows = [{"ts": 1000.0, "host": "claude", "session_id": "other-claude-session", "turn_sha": sha,
+             "source": "yaml", "intents": ["create_plan"], "practices": [], "tokens": 100}]
+    gaps = shim_review.silent_hook_gaps({}, rows, prompt_shim.load_rules(), since_ts=0.0, projects_dir=projects,
+                                        sources=[{"host": "codex", "glob": str(codex_dir / "*.jsonl")}])
+    assert gaps["hosts"]["codex"]["expected"] == 1
+    assert gaps["hosts"]["codex"]["logged"] == 0
+    assert gaps["hosts"]["codex"]["missing"] == 1

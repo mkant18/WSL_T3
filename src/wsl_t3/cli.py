@@ -551,10 +551,18 @@ def main(argv=None):
                 if not res:
                     print("(no matches)")
         elif args.mem_cmd == "overview":
-            res = g.overview(args.entity_id)
+            try:
+                res = g.overview(args.entity_id)
+            except KeyError as e:
+                print(f"error: {e.args[0]}", file=sys.stderr)
+                return 1
             print(json.dumps(res, indent=2))
         elif args.mem_cmd == "traverse":
-            res = g.traverse(args.entity_id, depth=args.depth, direction=args.direction)
+            try:
+                res = g.traverse(args.entity_id, depth=args.depth, direction=args.direction)
+            except KeyError as e:
+                print(f"error: {e.args[0]}", file=sys.stderr)
+                return 1
             print(json.dumps(res, indent=2))
         elif args.mem_cmd == "prune":
             res = g.prune(stale_days=args.stale_days, dry_run=args.dry_run)

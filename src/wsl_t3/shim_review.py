@@ -544,7 +544,7 @@ def silent_hook_gaps(cfg: dict, rows: list[dict[str, Any]], rules: dict[str, Any
     """Detect turns in synced transcripts where the shim SHOULD have fired (offline Layer-1 / always_on)
     but no matching (session_id, turn_sha) was logged in shim_inject.jsonl (silent hook gap)."""
     logged_pairs = {(str(r.get("session_id") or ""), str(r.get("turn_sha") or "")) for r in rows}
-    logged_shas = {str(r.get("turn_sha") or "") for r in rows if r.get("turn_sha")}
+    logged_shas = {(str(r.get("host") or ""), str(r.get("turn_sha") or "")) for r in rows if r.get("turn_sha")}
     transcripts = _discover_transcripts(projects_dir, sources or (cfg.get("telemetry") or {}).get("sources"), since_ts=since_ts)
     per_host: dict[str, dict[str, Any]] = {}
     for host, paths in transcripts.items():
@@ -560,7 +560,7 @@ def silent_hook_gaps(cfg: dict, rows: list[dict[str, Any]], rules: dict[str, Any
                 if not ev.get("matched"):
                     continue
                 expected += 1
-                if (sid, sha) in logged_pairs or sha in logged_shas:
+                if (sid, sha) in logged_pairs or (host, sha) in logged_shas:
                     logged += 1
         rate = round(logged / expected, 2) if expected else None
         per_host[host] = {
