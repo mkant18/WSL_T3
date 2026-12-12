@@ -1,0 +1,26 @@
+# Harness-managed MCP servers.
+# Declared once here; `wsl-t3 install` / `wsl-t3 sync` idempotently merges them into every
+# installed host (~/.claude.json, ~/.codex/config.toml, ~/.gemini/config/mcp_config.json,
+# ~/.pi/agent/mcp.json, ~/.hermes/config.yaml) while preserving user-defined servers.
+# Secrets must NEVER be written here: use `doppler: {project: ..., config: ...}` to wrap
+# the command with `doppler run -p <project> -c <config> -- <command> ...`.
+version: 1
+
+servers:
+  context7:
+    enabled: true
+    description: "Upstash Context7 live library and SDK documentation MCP"
+    command: npx
+    args: ["-y", "@upstash/context7-mcp"]
+    env: {}
+    t3_builtin: true
+    hosts: [claude, codex, antigravity, pi, hermes]
+
+  wsl-t3-memory:
+    enabled: true
+    description: "Local-only shared SQLite + FTS5 knowledge graph memory (L0/L1/L2) across all hosts"
+    command: "{root}/.venv/bin/python"
+    args: ["-I", "-m", "wsl_t3.memory_mcp"]
+    env: {}
+    t3_builtin: false
+    hosts: [claude, codex, antigravity, pi, hermes]

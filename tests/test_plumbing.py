@@ -370,3 +370,11 @@ def test_rollback_local_only_does_not_record_rollback(repo_cfg, monkeypatch):
     git("branch", "-D", f"rollback/{sha[:7]}")
     assert apply.rollback(cfg, sha) == 0  # a real rollback still records
     assert st.patch_eval("my-skill")["verdict"] == "ROLLED_BACK" and st.cluster(cid)["status"] == "candidate"
+
+
+@pytest.mark.parametrize("argv", [["--help"], ["shim", "--help"], ["shim", "verify", "--help"]])
+def test_cli_help_renders_without_traceback(argv):
+    # Regression: an unescaped '%' in an argparse help string crashes --help on Python 3.14 (and TypeErrors on 3.12).
+    r = subprocess.run([sys.executable, "-m", "wsl_t3.cli", *argv], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert "Traceback" not in r.stderr

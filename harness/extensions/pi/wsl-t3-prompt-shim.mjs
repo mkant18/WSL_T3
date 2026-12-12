@@ -15,11 +15,13 @@ export default function promptShimExtension(pi) {
     try {
       if (!event || event.messageType !== "user" || !event.prompt) return;
       if (!existsSync(VENV_PY)) return;
+      const sessionId = event.sessionId || event.session_id || (pi && (pi.sessionId || pi.session_id)) || "";
+      const cwd = event.cwd || (pi && pi.cwd) || process.cwd();
       const stdout = execFileSync(
         VENV_PY,
         ["-I", "-m", "wsl_t3.prompt_shim", "--host", "pi"],
         {
-          input: JSON.stringify({ prompt: event.prompt }),
+          input: JSON.stringify({ prompt: event.prompt, session_id: sessionId, cwd }),
           encoding: "utf8",
           timeout: 3000,
           stdio: ["pipe", "pipe", "ignore"],

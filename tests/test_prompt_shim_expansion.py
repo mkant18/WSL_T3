@@ -247,7 +247,7 @@ def test_match_deterministic_cwd_is_optional_and_backward_compatible():
 
 NEW_INTENTS = {"ui_change", "refactor_arch", "triage_issues", "session_handoff", "explain_or_learn",
                "author_agent_docs", "ops_wizard", "use_library_api"}
-GATED_INTENTS = {"create_plan", "create_prompt", "build_feature", "fix_bug", "optimize", "ship_claim",
+GATED_INTENTS = {"create_plan", "create_prompt", "use_skills", "build_feature", "fix_bug", "optimize", "ship_claim",
                  "review_and_fix", "ship_git"} | NEW_INTENTS
 
 
@@ -883,3 +883,22 @@ def test_skill_hints_fail_open_when_no_skill_dirs(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))  # no skill dirs at all -> cannot tell, keep every hint
     res = prompt_shim.evaluate("create a plan and write a prompt for the agent", rules=_hint_rules(), offline=True, mode_override="off")
     assert set(res["skill_hints"]) == {"writing-plans", "brainstorming", "prompt-craft"}
+
+
+def test_silent_gap_does_not_credit_other_host_for_same_prompt(tmp_path):
+    # A turn logged by one host must not mark an identical prompt on a different host as delivered.
+    import hashlib
+    prompt = "Create a plan for auth"
+    sha = hashlib.sha1(prompt.encode("utf-8", "replace")).hexdigest()[:12]
+    codex_dir = tmp_path / "codex"
+    codex_dir.mkdir()
+    (codex_dir / "rollout-abc.jsonl").write_text(json.dumps({"message": {"role": "user", "content": prompt}}) + "\n")
+    projects = tmp_path / "claude_proj"
+    projects.mkdir()
+    rows = [{"ts": 1000.0, "host": "claude", "session_id": "other-claude-session", "turn_sha": sha,
+             "source": "yaml", "intents": ["create_plan"], "practices": [], "tokens": 100}]
+    gaps = shim_review.silent_hook_gaps({}, rows, prompt_shim.load_rules(), since_ts=0.0, projects_dir=projects,
+                                        sources=[{"host": "codex", "glob": str(codex_dir / "*.jsonl")}])
+    assert gaps["hosts"]["codex"]["expected"] == 1
+    assert gaps["hosts"]["codex"]["logged"] == 0
+    assert gaps["hosts"]["codex"]["missing"] == 1

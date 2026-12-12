@@ -822,6 +822,7 @@ def log_injection(host: str, payload: dict[str, Any], prompt: str, res: dict[str
     try:
         state = Path(os.environ.get("WSL_T3_STATE_DIR") or ROOT / "state")
         state.mkdir(parents=True, exist_ok=True)
+        jev = res.get("jev") if isinstance(res.get("jev"), dict) else {}
         row = {
             "ts": round(time.time(), 1),
             "host": host,
@@ -829,9 +830,18 @@ def log_injection(host: str, payload: dict[str, Any], prompt: str, res: dict[str
             "turn_sha": hashlib.sha1(prompt.encode("utf-8", "replace")).hexdigest()[:12],
             "source": res["source"],
             "intents": res["intents"],
+            "l1_intents": res.get("l1_intents") or [],
+            "l2_intents": res.get("l2_intents") or [],
             "tokens": int(res.get("tokens") or 0),
             "practices": res["active_practices"],
             "suppressed": res["suppressed_practices"],
+            "budget_dropped": res.get("budget_dropped_practices") or [],
+            "skill_hints": res.get("skill_hints") or [],
+            "ponytail_level": res.get("ponytail_level") or "full",
+            "jev_called": bool(jev.get("called")),
+            "jev_cache": str(jev.get("cache") or "skipped"),
+            "jev_degraded": bool(jev.get("degraded")),
+            "elapsed_ms": float(res.get("elapsed_ms") or 0.0),
             "rules_hash": rules.get("hash", ""),
         }
         with open(state / "shim_inject.jsonl", "a", encoding="utf-8") as fh:
