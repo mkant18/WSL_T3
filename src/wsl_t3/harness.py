@@ -11,6 +11,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import yaml
+
 SHIM = '#!/usr/bin/env bash\n# managed by wsl-t3 install\nexec uv run --quiet --project "{root}" wsl-t3 "$@"\n'
 
 
@@ -36,6 +38,26 @@ def hook_snippets(cfg):
     return sorted(d.glob("*.json")) if d.is_dir() else []
 
 
+def codex_hook_snippets(cfg):
+    d = cfg["root"] / "harness" / "hooks" / "codex"
+    return sorted(d.glob("*.json")) if d.is_dir() else []
+
+
+def antigravity_hook_snippets(cfg):
+    d = cfg["root"] / "harness" / "hooks" / "antigravity"
+    return sorted(d.glob("*.json")) if d.is_dir() else []
+
+
+def hermes_hook_snippets(cfg):
+    d = cfg["root"] / "harness" / "hooks" / "hermes"
+    return sorted(d.glob("*.yaml")) if d.is_dir() else []
+
+
+def pi_extensions(cfg):
+    d = cfg["root"] / "harness" / "extensions" / "pi"
+    return sorted(d.glob("*.mjs")) if d.is_dir() else []
+
+
 def _warn(msg):
     print("warning: " + msg, file=sys.stderr)
 
@@ -48,6 +70,22 @@ def write_json_atomic(path, data):
     try:
         with os.fdopen(fd, "w") as f:
             f.write(json.dumps(data, indent=2) + "\n")
+        os.chmod(tmp, stat.S_IMODE(real.stat().st_mode) if real.exists() else 0o644)
+        os.replace(tmp, real)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def write_yaml_atomic(path, data):
+    """Write YAML through symlinks (to the real target) via temp file + rename, keeping the target's mode."""
+    real = Path(os.path.realpath(path))
+    real.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=real.parent, prefix=real.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
         os.chmod(tmp, stat.S_IMODE(real.stat().st_mode) if real.exists() else 0o644)
         os.replace(tmp, real)
     except BaseException:
@@ -186,13 +224,130 @@ def merge_hooks(existing_cfg, snippet_paths, root, managed=None, warn=None):
     return cfg
 
 
-def _manifest_path(cfg):
-    return cfg["paths"]["state_dir"] / "managed_hooks.json"
+def _replace_root(obj, root):
+    if isinstance(obj, str):
+        return obj.replace("{root}", str(root))
+    if isinstance(obj, list):
+        return [_replace_root(x, root) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _replace_root(v, root) for k, v in obj.items()}
+    return obj
 
 
-def _load_managed(cfg):
+def merge_antigravity_hooks(existing_cfg, snippet_paths, root, managed=None, warn=None):
+    """Idempotently merge Antigravity hooks.json named hook blocks.
+    managed (optional dict, updated in place): {snippet_name: [hook_key, ...]}.
+    Removes stale managed keys when a snippet is deleted; leaves all user hooks untouched."""
+    warn = warn or _warn
+    if existing_cfg and not isinstance(existing_cfg, dict):
+        raise ValueError("antigravity hooks root is not a JSON object")
+    cfg = copy.deepcopy(existing_cfg) if existing_cfg else {}
+    prev = {n: set(v) for n, v in (managed or {}).items() if isinstance(v, list)}
+    new, desired, plan = {}, set(), []
+    for path in snippet_paths:
+        name = Path(path).name
+        try:
+            data = json.loads(Path(path).read_text())
+        except (OSError, ValueError) as e:
+            warn(f"skipping antigravity hook snippet {name}: {e}")
+            new[name] = set(prev.get(name, ()))
+            desired |= new[name]
+            continue
+        if not isinstance(data, dict):
+            warn(f"skipping antigravity hook snippet {name}: root is not a JSON object")
+            new[name] = set(prev.get(name, ()))
+            desired |= new[name]
+            continue
+        for hook_key, spec in data.items():
+            if not isinstance(spec, dict):
+                continue
+            plan.append((name, hook_key, _replace_root(copy.deepcopy(spec), root)))
+            desired.add(hook_key)
+    stale = {k for ks in prev.values() for k in ks} - desired
+    for k in stale:
+        cfg.pop(k, None)
+    for name, hook_key, spec in plan:
+        cfg[hook_key] = spec
+        new.setdefault(name, set()).add(hook_key)
+    if managed is not None:
+        managed.clear()
+        managed.update({n: sorted(v) for n, v in new.items() if v})
+    return cfg
+
+
+def merge_hermes_hooks(existing_cfg, snippet_paths, root, managed=None, warn=None):
+    """Idempotently merge Hermes config.yaml `hooks:` event lists.
+    managed (optional dict, updated in place): {snippet_name: [[event, command], ...]}."""
+    warn = warn or _warn
+    if existing_cfg and not isinstance(existing_cfg, dict):
+        raise ValueError("hermes config root is not a YAML mapping")
+    cfg = copy.deepcopy(existing_cfg) if existing_cfg else {}
+    hooks = cfg.setdefault("hooks", {})
+    if not isinstance(hooks, dict):
+        raise ValueError("hermes config 'hooks' is not a YAML mapping")
+    prev = {n: {tuple(x) for x in v} for n, v in (managed or {}).items() if isinstance(v, list)}
+    new, desired, plan = {}, set(), []
+    for path in snippet_paths:
+        name = Path(path).name
+        try:
+            data = yaml.safe_load(Path(path).read_text())
+        except (OSError, yaml.YAMLError) as e:
+            warn(f"skipping hermes hook snippet {name}: {e}")
+            new[name] = set(prev.get(name, ()))
+            desired |= new[name]
+            continue
+        hblock = data.get("hooks") if isinstance(data, dict) else None
+        if not isinstance(hblock, dict):
+            warn(f"skipping hermes hook snippet {name}: no 'hooks' mapping")
+            new[name] = set(prev.get(name, ()))
+            desired |= new[name]
+            continue
+        for event, entries in hblock.items():
+            if not isinstance(entries, list):
+                continue
+            for entry in entries:
+                if not isinstance(entry, dict) or not isinstance(entry.get("command"), str):
+                    continue
+                ecopy = _replace_root(copy.deepcopy(entry), root)
+                plan.append((name, event, ecopy))
+                desired.add((event, ecopy["command"]))
+    stale = {e for es in prev.values() for e in es} - desired
+    for event, cmd in stale:
+        entries = hooks.get(event)
+        if not isinstance(entries, list):
+            continue
+        kept = [e for e in entries if not (isinstance(e, dict) and e.get("command") == cmd)]
+        if kept:
+            hooks[event] = kept
+        else:
+            del hooks[event]
+    for name, event, ecopy in plan:
+        entries = hooks.setdefault(event, [])
+        if not isinstance(entries, list):
+            warn(f"hermes config hooks.{event} is not a list; skipped")
+            continue
+        cmd = ecopy["command"]
+        have = {e.get("command") for e in entries if isinstance(e, dict)}
+        mine = new.setdefault(name, set())
+        if cmd in have:
+            if (event, cmd) in prev.get(name, ()):
+                mine.add((event, cmd))
+            continue
+        entries.append(ecopy)
+        mine.add((event, cmd))
+    if managed is not None:
+        managed.clear()
+        managed.update({n: sorted([e, c] for e, c in v) for n, v in new.items() if v})
+    return cfg
+
+
+def _manifest_path(cfg, name="managed_hooks.json"):
+    return cfg["paths"]["state_dir"] / name
+
+
+def _load_managed(cfg, name="managed_hooks.json"):
     try:
-        m = json.loads(_manifest_path(cfg).read_text())
+        m = json.loads(_manifest_path(cfg, name).read_text())
         return m if isinstance(m, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -212,6 +367,22 @@ def _want(cfg):
     snippets = hook_snippets(cfg)
     if (snippets or _load_managed(cfg)) and p["claude_dir"].is_dir():  # no snippets left but a manifest: still clean up managed hooks
         ops.append(("hook_merge", p["claude_dir"] / "settings.json", snippets))
+    codex_snips = codex_hook_snippets(cfg)
+    codex_dst = p.get("codex_hooks")
+    if codex_dst and (codex_snips or _load_managed(cfg, "managed_codex_hooks.json")) and codex_dst.parent.is_dir():
+        ops.append(("codex_hook_merge", codex_dst, codex_snips))
+    agy_snips = antigravity_hook_snippets(cfg)
+    agy_dst = p.get("antigravity_hooks")
+    if agy_dst and (agy_snips or _load_managed(cfg, "managed_antigravity_hooks.json")) and agy_dst.parent.is_dir():
+        ops.append(("antigravity_hook_merge", agy_dst, agy_snips))
+    pi_ext_dir = p.get("pi_extensions_dir")
+    if pi_ext_dir and pi_ext_dir.parent.is_dir():
+        for ext in pi_extensions(cfg):
+            ops.append(("link", pi_ext_dir / ext.name, ext))
+    hermes_snips = hermes_hook_snippets(cfg)
+    hermes_dst = p.get("hermes_config")
+    if hermes_dst and (hermes_snips or _load_managed(cfg, "managed_hermes_hooks.json")) and hermes_dst.parent.is_dir():
+        ops.append(("hermes_hook_merge", hermes_dst, hermes_snips))
     ops.append(("shim", p["shim"], SHIM.format(root=root)))
     ops.append(("hooks", root / ".githooks", ".githooks"))
     return ops
@@ -257,6 +428,36 @@ def _ok(cfg, kind, dst, tgt):
             after = copy.deepcopy(managed)
             return merge_hooks(existing, tgt, cfg["root"], managed=after, warn=lambda m: None) == existing and after == managed
         except (OSError, ValueError):
+            return False
+    if kind == "codex_hook_merge":
+        if not dst.is_file():
+            return False
+        try:
+            existing = json.loads(dst.read_text())
+            managed = _load_managed(cfg, "managed_codex_hooks.json")
+            after = copy.deepcopy(managed)
+            return merge_hooks(existing, tgt, cfg["root"], managed=after, warn=lambda m: None) == existing and after == managed
+        except (OSError, ValueError):
+            return False
+    if kind == "antigravity_hook_merge":
+        if not dst.is_file():
+            return False
+        try:
+            existing = json.loads(dst.read_text())
+            managed = _load_managed(cfg, "managed_antigravity_hooks.json")
+            after = copy.deepcopy(managed)
+            return merge_antigravity_hooks(existing, tgt, cfg["root"], managed=after, warn=lambda m: None) == existing and after == managed
+        except (OSError, ValueError):
+            return False
+    if kind == "hermes_hook_merge":
+        if not dst.is_file():
+            return False
+        try:
+            existing = yaml.safe_load(dst.read_text()) or {}
+            managed = _load_managed(cfg, "managed_hermes_hooks.json")
+            after = copy.deepcopy(managed)
+            return merge_hermes_hooks(existing, tgt, cfg["root"], managed=after, warn=lambda m: None) == existing and after == managed
+        except (OSError, ValueError, yaml.YAMLError):
             return False
     return git(cfg["root"], "config", "--get", "core.hooksPath", check=False) == tgt
 
@@ -307,13 +508,19 @@ def install(cfg, dry_run=False):
                 have = dst.read_text().splitlines() if dst.exists() else []
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 dst.write_text("\n".join(have + [l for l in tgt if l not in have]) + "\n")
-        elif kind == "hook_merge":
-            real, existing, managed = Path(os.path.realpath(dst)), {}, _load_managed(cfg)
+        elif kind in ("hook_merge", "codex_hook_merge", "antigravity_hook_merge"):
+            manifest_name = {
+                "hook_merge": "managed_hooks.json",
+                "codex_hook_merge": "managed_codex_hooks.json",
+                "antigravity_hook_merge": "managed_antigravity_hooks.json",
+            }[kind]
+            merger = merge_antigravity_hooks if kind == "antigravity_hook_merge" else merge_hooks
+            real, existing, managed = Path(os.path.realpath(dst)), {}, _load_managed(cfg, manifest_name)
             try:
                 if real.exists():
                     existing = json.loads(real.read_text())
-                merged = merge_hooks(existing, tgt, cfg["root"], managed=managed, warn=lambda m: msgs.append("warning: " + m))
-            except (OSError, ValueError) as e:  # never replace a settings file we cannot parse: it holds permissions/env/MCP
+                merged = merger(existing, tgt, cfg["root"], managed=managed, warn=lambda m: msgs.append("warning: " + m))
+            except (OSError, ValueError) as e:  # never replace a settings file we cannot parse
                 msgs.append(f"warning: {dst} unusable ({e}); hook merge skipped, file left untouched")
                 continue
             msgs.append(f"{would}merge hooks {[s.name for s in tgt]} into {dst}")
@@ -321,7 +528,24 @@ def install(cfg, dry_run=False):
                 if real.exists():
                     backup(real, copy_only=True)
                 write_json_atomic(dst, merged)
-                write_json_atomic(_manifest_path(cfg), managed)
+                write_json_atomic(_manifest_path(cfg, manifest_name), managed)
+        elif kind == "hermes_hook_merge":
+            manifest_name = "managed_hermes_hooks.json"
+            real, existing, managed = Path(os.path.realpath(dst)), {}, _load_managed(cfg, manifest_name)
+            try:
+                if real.exists():
+                    loaded = yaml.safe_load(real.read_text())
+                    existing = loaded if loaded is not None else {}
+                merged = merge_hermes_hooks(existing, tgt, cfg["root"], managed=managed, warn=lambda m: msgs.append("warning: " + m))
+            except (OSError, ValueError, yaml.YAMLError) as e:
+                msgs.append(f"warning: {dst} unusable ({e}); hermes hook merge skipped, file left untouched")
+                continue
+            msgs.append(f"{would}merge hermes hooks {[s.name for s in tgt]} into {dst}")
+            if not dry_run:
+                if real.exists():
+                    backup(real, copy_only=True)
+                write_yaml_atomic(dst, merged)
+                write_json_atomic(_manifest_path(cfg, manifest_name), managed)
         elif kind == "shim":
             if dst.exists() or dst.is_symlink():
                 backup(dst)

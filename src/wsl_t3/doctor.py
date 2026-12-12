@@ -8,7 +8,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import harness, judge, profiles, telemetry, tokens
+from . import harness, judge, profiles, prompt_shim, telemetry, tokens
 from .store import Store
 
 CONTEXT_MODE_PIN = "714a05e"
@@ -193,7 +193,21 @@ def checks(cfg, offline=False):
     except Exception as e:  # the check itself must not crash doctor
         cm_status, cm_detail = "fail", f"check error: {str(e)[:100]}"
     add("plugin context-mode", cm_status == "ok", cm_detail, warn=(cm_status == "warn"))
-    want =(cfg.get("telemetry") or {}).get("embedder", "auto")
+    try:
+        sh_rules = prompt_shim.load_rules(prompt_shim.rules_path(cfg))
+        en_i = sum(1 for i in sh_rules["intents"].values() if i["enabled"])
+        en_p = sum(1 for pr in sh_rules["practices"].values() if pr["enabled"])
+        jev_key_ok = bool(prompt_shim.jev_api_key())
+        cs = prompt_shim.cache_stats()
+        add(
+            "prompt shim",
+            True,
+            f"intents={en_i} practices={en_p} jev={sh_rules['jev']['mode']} "
+            f"jev_key={'ok' if jev_key_ok else 'missing'} cache_rows={cs['rows']} max_tok={sh_rules['max_injected_tokens']}",
+        )
+    except Exception as e:
+        add("prompt shim", False, f"invalid rules: {str(e)[:120]}")
+    want = (cfg.get("telemetry") or {}).get("embedder", "auto")
     have_fe = importlib.util.find_spec("fastembed") is not None  # find_spec: importing loads onnxruntime
     if have_fe:
         add("telemetry embedder", True, f"fastembed (onnx), configured={want}")

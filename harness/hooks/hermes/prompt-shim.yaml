@@ -1,0 +1,4 @@
+hooks:
+  pre_llm_call:
+    - command: "[ -x \"{root}/.venv/bin/python\" ] && \"{root}/.venv/bin/python\" -I -m wsl_t3.prompt_shim --host hermes || true"
+      timeout: 3

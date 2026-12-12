@@ -8,7 +8,7 @@ import time
 
 from . import acquire as acq
 from . import apply as applymod
-from . import audit, cluster, config, cookies, doctor, enrich, extract, harness, judge, manifest, notion, profiles, stage, telemetry, tokens
+from . import audit, cluster, config, cookies, doctor, enrich, extract, harness, judge, manifest, notion, profiles, prompt_shim, stage, telemetry, tokens
 from . import items as items_mod
 from .store import Store
 
@@ -277,6 +277,24 @@ def main(argv=None):
     ev.add_argument("--since", default=None)
     ev.add_argument("--min-turns", type=int, default=None)
     ev.add_argument("--json", action="store_true")
+    sh = sub.add_parser("shim", help="prompt best-practices shim: test, run, list, enable/disable, clear-cache")
+    sh_sub = sh.add_subparsers(dest="shim_cmd", required=True)
+    sh_t = sh_sub.add_parser("test", help="dry-run the prompt shim on a prompt")
+    sh_t.add_argument("prompt", help="prompt text (or - to read stdin)")
+    sh_t.add_argument("--offline", action="store_true", help="skip Layer-2 Jev classification")
+    sh_t.add_argument("--mode", choices=["fallback", "augment", "off"], default=None, help="override Jev mode")
+    sh_t.add_argument("--no-cache", action="store_true", help="bypass L2 Jev cache")
+    sh_t.add_argument("--json", action="store_true")
+    sh_r = sh_sub.add_parser("run", help="run as a host hook (reads JSON/text from stdin)")
+    sh_r.add_argument("--host", choices=["claude", "codex", "antigravity", "hermes", "pi", "raw"], default="claude")
+    sh_r.add_argument("--offline", action="store_true")
+    sh_l = sh_sub.add_parser("list", help="list configured intents and practices")
+    sh_l.add_argument("--json", action="store_true")
+    sh_en = sh_sub.add_parser("enable", help="enable a practice or intent in prompt_practices.yaml")
+    sh_en.add_argument("name")
+    sh_di = sh_sub.add_parser("disable", help="disable a practice or intent in prompt_practices.yaml")
+    sh_di.add_argument("name")
+    sh_sub.add_parser("clear-cache", help="clear the L2 Jev prompt-shim SQLite cache")
     args = ap.parse_args(argv)
     cfg = config.load()
     if args.cmd == "ingest":
@@ -402,6 +420,57 @@ def main(argv=None):
             elif res.get("pre_health") is not None:
                 print(f"  pre_health: {res['pre_health']}")
         return 0
+    elif args.cmd == "shim":
+        rpath = prompt_shim.rules_path(cfg)
+        if args.shim_cmd == "test":
+            text = sys.stdin.read() if args.prompt == "-" else args.prompt
+            rules = prompt_shim.load_rules(rpath)
+            res = prompt_shim.evaluate(text, rules=rules, offline=args.offline, mode_override=args.mode, no_cache=args.no_cache)
+            if args.json:
+                print(json.dumps(res, indent=2, default=str))
+            else:
+                print(
+                    f"source={res['source']} intents={res['intents']} "
+                    f"active={res['active_practices']} suppressed={res['suppressed_practices']} "
+                    f"tokens={res['tokens']} elapsed_ms={res['elapsed_ms']}"
+                )
+                if res["text"]:
+                    print(res["text"])
+            return 0
+        if args.shim_cmd == "run":
+            rules = prompt_shim.load_rules(rpath)
+            out = prompt_shim.handle_host_payload(args.host, sys.stdin.read(), rules=rules, offline=args.offline)
+            if out:
+                print(json.dumps(out))
+            elif args.host == "antigravity":
+                print("{}")
+            return 0
+        if args.shim_cmd == "list":
+            summary = prompt_shim.list_summary(rpath)
+            if args.json:
+                print(json.dumps(summary, indent=2, default=str))
+            else:
+                print(f"rules: {summary['path']} (hash={summary['hash']}, max_tokens={summary['max_injected_tokens']}, jev={summary['jev']['mode']})")
+                print("intents:")
+                for i in summary["intents"]:
+                    st_str = "on " if i["enabled"] else "off"
+                    print(f"  [{st_str}] {i['id']:<18} patterns={i['patterns']} practices={i['practices']}")
+                print("practices:")
+                for pr in summary["practices"]:
+                    st_str = "on " if pr["enabled"] else "off"
+                    print(f"  [{st_str}] {pr['id']:<26} {pr['title']} ({pr['tokens']} tok, {pr['opt_outs']} opt-outs)")
+            return 0
+        if args.shim_cmd in ("enable", "disable"):
+            try:
+                res = prompt_shim.set_enabled(args.name, args.shim_cmd == "enable", path=rpath)
+            except KeyError as e:
+                raise SystemExit(str(e))
+            print(f"{res['section']}.{res['name']} -> enabled={res['enabled']} ({res['path']})")
+            return 0
+        if args.shim_cmd == "clear-cache":
+            res = prompt_shim.clear_cache()
+            print(f"cleared {res['removed']} rows from {res['path']}")
+            return 0
     elif args.cmd == "doctor":
         if args.install_skill:
             print(harness.install(cfg))

@@ -384,6 +384,25 @@ assert re.fullmatch(pilot_pre, "WebFetch") is None and re.fullmatch(pilot_pre, "
 print("coexistence: hook artifacts valid, WebFetch owned by web-fallback, pilot matcher excludes it")
 PY
 
+hr "3n. PROMPT SHIM GATE (deterministic YAML + contradiction opt-out + token/latency budget + 5-host install plan)"
+$W shim test "Create a prompt for triaging PRs" --offline --json | python3 -c "
+import json, sys; d = json.load(sys.stdin)
+print('shim create_prompt:', d['source'], d['intents'], d['active_practices'], 'tokens=%d' % d['tokens'], 'ms=%s' % d['elapsed_ms'])
+assert d['matched'] and d['active_practices'] == ['delusional_amplifier', 'lauren_tan_verification'], d
+assert d['tokens'] <= 250, d"
+$W shim test "Design a prompt for PRs, don't make it delusional" --offline --json | python3 -c "
+import json, sys; d = json.load(sys.stdin)
+print('shim opt_out:', d['active_practices'], 'suppressed=', d['suppressed_practices'])
+assert d['active_practices'] == ['lauren_tan_verification'] and d['suppressed_practices'] == ['delusional_amplifier'], d"
+H_SHIM="$SANDBOX/home_shim"; mkdir -p "$H_SHIM/.agents/skills" "$H_SHIM/.claude/skills" "$H_SHIM/.codex/skills" "$H_SHIM/.gemini/config" "$H_SHIM/.pi/agent/skills" "$H_SHIM/.hermes/skills/productivity"
+HOME="$H_SHIM" $W install --dry-run > "$WSL_T3_STATE_DIR/shim_install.log"
+grep -q "prompt-shim\.json.*settings\.json" "$WSL_T3_STATE_DIR/shim_install.log" || { echo "CLAUDE SHIM INSTALL PLAN FAIL"; exit 1; }
+grep -q "codex/hooks\.json" "$WSL_T3_STATE_DIR/shim_install.log" || { echo "CODEX SHIM INSTALL PLAN FAIL"; exit 1; }
+grep -q "gemini/config/hooks\.json" "$WSL_T3_STATE_DIR/shim_install.log" || { echo "ANTIGRAVITY SHIM INSTALL PLAN FAIL"; exit 1; }
+grep -q "wsl-t3-prompt-shim\.mjs" "$WSL_T3_STATE_DIR/shim_install.log" || { echo "PI SHIM INSTALL PLAN FAIL"; exit 1; }
+grep -q "hermes/config\.yaml" "$WSL_T3_STATE_DIR/shim_install.log" || { echo "HERMES SHIM INSTALL PLAN FAIL"; exit 1; }
+echo "prompt shim 5-host install plan OK"
+
 hr "4. FOOTPRINT"
 find . -path ./.venv -prune -o -path ./.git -prune -o -path ./.pytest_cache -prune -o -name __pycache__ -prune -o -type f -print | sort
 echo "python LOC: $(cat src/wsl_t3/*.py | wc -l) src, $(cat tests/*.py | wc -l) tests"
