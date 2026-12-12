@@ -20,9 +20,8 @@ practices:
     enabled: true
     title: Delusional Amplifier
     instruction: >-
-      Make the target delusional-by-default: name the single timid axis (speed,
-      token floor, simplicity, ergonomics, or reliability), re-aim it 10x-100x
-      without feature bloat, and lock 1-3 hard invariants.
+      Name the one timid axis (speed, tokens, simplicity, ergonomics,
+      reliability); re-aim 10x-100x, no bloat; lock 1-3 invariants.
     opt_out_patterns:
       - '\b(no|not|non[- ]?|don''?t|do\s+not|skip|without|avoid|drop)\s+(?:(?:want|need|make|making)\s+(?:it\s+|this\s+|the\s+prompt\s+)?(?:to\s+)?)?(?:be\s+)?delusional\b'
       - '\b(keep\s+it\s+simple|conservative|minimal\s+scope\s+only)\b'
