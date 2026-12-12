@@ -26,11 +26,39 @@ def inject_log_path(cfg: dict) -> Path:
 
 
 def budget(rules: dict[str, Any]) -> dict[str, Any]:
-    per = {k: tokens.count(p["instruction"]) for k, p in rules["practices"].items()}
-    every = [dict(p, id=k) for k, p in rules["practices"].items() if p.get("enabled", True)]
-    worst = tokens.count(prompt_shim.render_injection(list(rules["intents"]), every, 10**6)) if every else 0
-    return {"practice_tokens": per, "over": sorted(k for k, n in per.items() if n > PRACTICE_MAX_TOKENS),
-            "worst_case_tokens": worst, "cap": rules["max_injected_tokens"]}
+    """Static budget lint. `cap` is the injection budget. Untrimmed figures render every enabled practice with no cap;
+    rendered figures use the real priority-packed render at `cap`, which never cuts a practice mid-sentence."""
+    prac, cap = rules["practices"], rules["max_injected_tokens"]
+    intents = list(rules["intents"])
+    per = {k: tokens.count(p["instruction"]) for k, p in prac.items()}
+    enabled = [dict(p, id=k) for k, p in prac.items() if p.get("enabled", True)]
+    untrimmed = tokens.count(prompt_shim.render_injection(intents, enabled, 10**6)) if enabled else 0
+    rendered = prompt_shim.render_injection(intents, enabled, cap) if enabled else ""
+    packed = {p["id"] for p in prompt_shim.pack_practices(intents, enabled, cap)}
+    dropped = [p["id"] for p in enabled if p["id"] not in packed]
+    per_intent = {}
+    for iid, intent in rules["intents"].items():
+        if not intent.get("enabled", True):
+            continue
+        ps = [dict(prac[k], id=k) for k in intent["practices"] if k in prac and prac[k].get("enabled", True)]
+        per_intent[iid] = tokens.count(prompt_shim.render_injection([iid], ps, 10**6)) if ps else 0
+    over = sorted(k for k, n in per.items() if n > PRACTICE_MAX_TOKENS)
+    # Verifier: every rendered practice must appear verbatim as a whole line (never cut mid-sentence).
+    truncated = [p["id"] for p in enabled if p["id"] in packed
+                 and f"- {p['title']}: {p['instruction']}" not in rendered]
+    return {
+        "practice_tokens": per,
+        "over": over,
+        "over_40_practices": over,
+        "cap": cap,
+        "untrimmed_worst_case_tokens": untrimmed,
+        "worst_case_tokens": untrimmed,
+        "rendered_worst_case_tokens": tokens.count(rendered) if rendered else 0,
+        "dropped_worst_case": dropped,
+        "per_intent_tokens": per_intent,
+        "over_cap_intents": sorted(i for i, n in per_intent.items() if n > cap),
+        "truncated": truncated,
+    }
 
 
 def load_corpus(path: Path | None = None) -> list[dict[str, Any]]:
@@ -40,33 +68,139 @@ def load_corpus(path: Path | None = None) -> list[dict[str, Any]]:
     return [json.loads(line) for line in p.read_text().splitlines() if line.strip()]
 
 
-def replay(rules: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """Offline Layer-1 replay. Rows for intents absent from `rules` are skipped (dormant fixtures)."""
+def _prf(tp: int, fp: int, fn: int) -> tuple[float | None, float | None]:
+    p = tp / (tp + fp) if (tp + fp) else None
+    rc = tp / (tp + fn) if (tp + fn) else None
+    return (None if p is None else round(p, 2)), (None if rc is None else round(rc, 2))
+
+
+def replay(rules: dict[str, Any], rows: list[dict[str, Any]] | None = None, *, corpus_path: Path | None = None) -> dict[str, Any]:
+    """Offline Layer-1 replay. Rows for intents absent from `rules` are skipped (dormant fixtures).
+
+    Disabled intents (shadow) are evaluated as if enabled, reported with `shadow: True`, and never produce failing
+    findings or count toward `negated_fired`/`false_positives`; their negated fires go to `shadow_negated_fired`."""
+    if rows is None:
+        rows = load_corpus(corpus_path)
+    shadow_ids = {i for i, v in rules["intents"].items() if not v.get("enabled", True)}
+    all_on = {**rules, "intents": {i: {**v, "enabled": True} for i, v in rules["intents"].items()}}
     per: dict[str, dict[str, int]] = {}
     skipped = 0
-    negated_fired = 0
+    negated_fired = shadow_negated = 0
     for r in rows:
         iid = str(r.get("intent", "")).split(":")[0]
         if iid not in rules["intents"]:
             skipped += 1
             continue
-        res = prompt_shim.evaluate(r["text"], rules=rules, offline=True, mode_override="off")
+        shadow = iid in shadow_ids
+        res = prompt_shim.evaluate(r["text"], rules=all_on if shadow else rules, offline=True, mode_override="off")
         hit = iid in res["l1_intents"]
-        c = per.setdefault(iid, {"tp": 0, "fp": 0, "fn": 0, "tn": 0})
-        if r["label"] == "pos":
-            c["tp" if hit else "fn"] += 1
-        else:
-            c["fp" if hit else "tn"] += 1
-            if r["label"] == "negated" and hit:
+        held = r.get("split") == "held"
+        c = per.setdefault(iid, {"tp": 0, "fp": 0, "fn": 0, "tn": 0, "htp": 0, "hfp": 0, "hfn": 0, "htn": 0})
+        pos = r["label"] == "pos"
+        key = ("tp" if hit else "fn") if pos else ("fp" if hit else "tn")
+        c[key] += 1
+        if held:
+            c["h" + key] += 1
+        if not pos and r["label"] == "negated" and hit:
+            if shadow:
+                shadow_negated += 1
+            else:
                 negated_fired += 1
     out = {}
     for iid, c in per.items():
-        p = c["tp"] / (c["tp"] + c["fp"]) if (c["tp"] + c["fp"]) else None
-        rc = c["tp"] / (c["tp"] + c["fn"]) if (c["tp"] + c["fn"]) else None
-        out[iid] = {**c, "n_pos": c["tp"] + c["fn"], "precision": None if p is None else round(p, 2),
-                    "recall": None if rc is None else round(rc, 2)}
-    return {"intents": out, "false_positives": sum(c["fp"] for c in per.values()),
-            "negated_fired": negated_fired, "skipped_rows": skipped}
+        p, rc = _prf(c["tp"], c["fp"], c["fn"])
+        hp, hr = _prf(c["htp"], c["hfp"], c["hfn"])
+        out[iid] = {**c, "n_pos": c["tp"] + c["fn"], "precision": p, "recall": rc,
+                    "held_pos": c["htp"] + c["hfn"], "held_precision": hp, "held_recall": hr,
+                    "shadow": iid in shadow_ids}
+    live = [c for i, c in per.items() if i not in shadow_ids]
+    return {"intents": out, "false_positives": sum(c["fp"] for c in live),
+            "negated_fired": negated_fired, "shadow_negated_fired": shadow_negated, "skipped_rows": skipped}
+
+
+def _is_assistant_reply_compliant(text: str) -> bool:
+    return (text or "").lstrip().lower().startswith("active practices:")
+
+
+def compliance(events: list[dict[str, Any]], *, assistant_replies: dict[str, list[str]] | None = None,
+               db_path: Path | None = None, projects_dir: Path | None = None) -> dict[str, Any]:
+    """Share of injected turns whose post-injection assistant reply opens with `Active practices:`.
+
+    Replies come from `assistant_replies` (session_id -> replies aligned with that session's injected turns), else a
+    `shim_assistant_replies(session_id, turn_sha, text)` table in `db_path`, else local Claude session transcripts.
+    Unavailable data yields checked_turns=0 (fail-open)."""
+    injected: dict[str, list[dict[str, Any]]] = {}
+    for e in events:
+        sid = str(e.get("session_id") or "")
+        if sid and int(e.get("tokens") or 0) > 0:
+            injected.setdefault(sid, []).append(e)
+    replies = assistant_replies
+    if replies is None:
+        try:
+            replies = _replies_from_db(db_path, injected) if db_path else None
+            if replies is None:
+                replies = _replies_from_transcripts(injected, projects_dir)
+        except Exception:  # noqa: BLE001 - metric must never fail the review
+            replies = {}
+    checked = compliant = 0
+    for sid, evs in injected.items():
+        for text in (replies or {}).get(sid, [])[:len(evs)]:
+            if not text:
+                continue  # no reply found for this turn: not checked
+            checked += 1
+            compliant += _is_assistant_reply_compliant(text)
+    return {"checked_turns": checked, "compliant_turns": compliant,
+            "rate": round(compliant / checked, 2) if checked else None}
+
+
+def _replies_from_db(db_path: Path | None, injected: dict[str, list[dict[str, Any]]]) -> dict[str, list[str]] | None:
+    import sqlite3
+    if not db_path or not Path(db_path).is_file():
+        return None
+    conn = sqlite3.connect(str(db_path), timeout=1.0)
+    try:
+        out: dict[str, list[str]] = {}
+        for sid, evs in injected.items():
+            rows = dict(conn.execute("SELECT turn_sha, text FROM shim_assistant_replies WHERE session_id = ?", (sid,)).fetchall())
+            out[sid] = [rows.get(str(e.get("turn_sha")), "") for e in evs]
+        return out
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+
+
+def _replies_from_transcripts(injected: dict[str, list[dict[str, Any]]], projects_dir: Path | None) -> dict[str, list[str]]:
+    """First assistant text after each user prompt, keyed by the same turn_sha the injection log records."""
+    import hashlib
+    root = Path(projects_dir) if projects_dir else Path.home() / ".claude" / "projects"
+    out: dict[str, list[str]] = {}
+    if not root.is_dir():
+        return out
+    for sid, evs in injected.items():
+        files = list(root.glob(f"*/{sid}.jsonl"))
+        if not files:
+            continue
+        by_sha: dict[str, str] = {}
+        pending: str | None = None
+        for line in files[0].read_text(errors="replace").splitlines():
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            msg = entry.get("message") if isinstance(entry.get("message"), dict) else {}
+            content = msg.get("content")
+            if entry.get("type") == "user" and isinstance(content, str):
+                pending = hashlib.sha1(content.encode("utf-8", "replace")).hexdigest()[:12]
+            elif entry.get("type") == "assistant" and pending is not None:
+                texts = [b.get("text", "") for b in (content or []) if isinstance(b, dict) and b.get("type") == "text"] \
+                    if isinstance(content, list) else [str(content or "")]
+                reply = "".join(texts)
+                if reply:  # thinking / tool_use-only entries keep the prompt pending until the text block arrives
+                    by_sha.setdefault(pending, reply)
+                    pending = None
+        out[sid] = [by_sha.get(str(e.get("turn_sha")), "") for e in evs]
+    return out
 
 
 def read_injections(cfg: dict, since_ts: float = 0.0) -> list[dict[str, Any]]:
@@ -129,17 +263,40 @@ def effect(cfg: dict, st, rows: list[dict[str, Any]], since_ts: float) -> dict[s
     return out
 
 
-def findings(b: dict, rp: dict | None, inj: dict | None, eff: dict | None, rules: dict[str, Any]) -> list[dict[str, str]]:
+COMPLIANCE_MIN_TURNS = 10
+COMPLIANCE_MIN_RATE = 0.60
+
+
+def findings(b: dict, rp: dict | None, inj: dict | None, eff: dict | None, rules: dict[str, Any],
+             comp: dict | None = None) -> list[dict[str, str]]:
     """Ranked, one-line improvement candidates. lever follows ROADMAP: hook > skill > instruction."""
     f: list[dict[str, str]] = []
     for k in b["over"]:
         f.append({"kind": "budget", "target": k, "lever": "instruction",
                   "msg": f"{k} is {b['practice_tokens'][k]} tokens (> {PRACTICE_MAX_TOKENS}); trim"})
-    if b["worst_case_tokens"] > b["cap"]:
+    for iid in b["over_cap_intents"]:
+        f.append({"kind": "budget", "target": iid, "lever": "instruction",
+                  "msg": f"{iid} untrimmed worst-case {b['per_intent_tokens'][iid]} > cap {b['cap']}; trim or split its practices"})
+    if b["dropped_worst_case"]:
+        ids = b["dropped_worst_case"]
+        f.append({"kind": "budget", "target": "dropped_practices", "lever": "instruction",
+                  "msg": f"{len(ids)} enabled practice(s) priority-dropped from worst-case injection "
+                         f"(untrimmed {b['untrimmed_worst_case_tokens']} > cap {b['cap']}): {', '.join(ids)}"})
+    if b["rendered_worst_case_tokens"] > b["cap"]:
         f.append({"kind": "budget", "target": "injection", "lever": "instruction",
-                  "msg": f"untrimmed worst-case injection {b['worst_case_tokens']} > cap {b['cap']}; render truncates the tail"})
+                  "msg": f"rendered worst-case injection {b['rendered_worst_case_tokens']} > cap {b['cap']}"})
+    for k in b["truncated"]:
+        f.append({"kind": "budget", "target": k, "lever": "instruction",
+                  "msg": f"{k} is cut mid-sentence in the rendered injection"})
+    if comp and comp["checked_turns"] >= COMPLIANCE_MIN_TURNS and comp["rate"] is not None \
+            and comp["rate"] < COMPLIANCE_MIN_RATE:
+        f.append({"kind": "compliance", "target": "active_practices_line", "lever": "instruction",
+                  "msg": f"{comp['compliant_turns']}/{comp['checked_turns']} injected replies open with 'Active practices:' "
+                         f"(< {COMPLIANCE_MIN_RATE:.0%}); tighten the injected instruction wording"})
     if rp:
         for iid, c in rp["intents"].items():
+            if c.get("shadow"):
+                continue  # shadow intents are dormant: report, never fail
             if c["precision"] is not None and c["precision"] < MIN_PRECISION:
                 f.append({"kind": "replay", "target": iid, "lever": "instruction",
                           "msg": f"{iid} precision {c['precision']} < {MIN_PRECISION} ({c['fp']} FP); tighten patterns"})
@@ -166,7 +323,7 @@ def findings(b: dict, rp: dict | None, inj: dict | None, eff: dict | None, rules
             f.append({"kind": "effect", "target": k, "lever": "instruction",
                       "msg": f"{k}: friction {e['friction_delta']:+}/100, win {e['win_delta']:+}/100 vs sessions without "
                              f"(n={e['sessions_with']}/{e['sessions_without']}); rollback candidate"})
-    rank = {"effect": 0, "replay": 1, "suppression": 2, "budget": 3, "dead": 4, "data": 5}
+    rank = {"effect": 0, "compliance": 1, "replay": 2, "suppression": 3, "budget": 4, "dead": 5, "data": 6}
     return sorted(f, key=lambda x: rank.get(x["kind"], 9))
 
 
@@ -180,8 +337,9 @@ def review(cfg: dict, days: int = 14, rules_path: Path | None = None, corpus: Pa
     rows = read_injections(cfg, since)
     inj = injection_stats(rows, rules) if rows else None
     eff = effect(cfg, Store(cfg), rows, since) if rows else None
-    return {"days": days, "budget": b, "replay": rp, "injection": inj, "effect": eff,
-            "findings": findings(b, rp, inj, eff, rules)}
+    comp = compliance(rows, db_path=prompt_shim.cache_path()) if rows else compliance([])
+    return {"days": days, "budget": b, "replay": rp, "injection": inj, "effect": eff, "compliance": comp,
+            "findings": findings(b, rp, inj, eff, rules, comp)}
 
 
 def audit_block(cfg: dict, days: int = 14, max_tokens: int = 200) -> str:
@@ -199,10 +357,17 @@ def audit_block(cfg: dict, days: int = 14, max_tokens: int = 200) -> str:
 def render_text(r: dict[str, Any]) -> str:
     b, rp, inj = r["budget"], r["replay"], r["injection"]
     out = [f"shim review ({r['days']}d)",
-           f"budget: untrimmed worst-case {b['worst_case_tokens']}/{b['cap']} tokens; over-40: {', '.join(b['over']) or 'none'}",
+           f"budget: rendered worst-case {b['rendered_worst_case_tokens']}/{b['cap']} tokens "
+           f"(untrimmed {b['untrimmed_worst_case_tokens']}); priority-dropped: {', '.join(b['dropped_worst_case']) or 'none'}; "
+           f"over-40: {', '.join(b['over']) or 'none'}",
            f"replay: FP on negatives={rp['false_positives']} negated_fired={rp['negated_fired']} skipped_rows={rp['skipped_rows']}"]
     for iid, c in rp["intents"].items():
-        out.append(f"  {iid}: P={c['precision']} R={c['recall']} (pos={c['n_pos']})")
+        tag = " [shadow]" if c.get("shadow") else ""
+        out.append(f"  {iid}{tag}: P={c['precision']} R={c['recall']} (pos={c['n_pos']}) "
+                   f"held=P{c['held_precision']}/R{c['held_recall']} (pos={c['held_pos']})")
+    comp = r.get("compliance") or {}
+    rate = "n/a" if comp.get("rate") is None else f"{comp['rate']:.0%}"
+    out.append(f"compliance: {rate} ({comp.get('compliant_turns', 0)}/{comp.get('checked_turns', 0)} checked turns)")
     out.append("injections: " + (f"{inj['prompts']} prompts, {inj['matched']} matched, fired={inj['fired']}" if inj else "no log"))
     out.append("findings:" if r["findings"] else "findings: none")
     out += [f"  [{x['kind']}/{x['lever']}] {x['msg']}" for x in r["findings"]]

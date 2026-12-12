@@ -4,7 +4,8 @@
 version: 1
 
 settings:
-  max_injected_tokens: 250
+  max_injected_tokens: 250   # hard invariant: worst-case rendered injection <= 250
+  session_cooldown_turns: 25 # inject once per session; re-inject on intent-set change or after this many matched turns
   global_opt_out_patterns:
     - '\b(--no-shim|no-shim|skip\s+shim|disable\s+shim)\b'
   jev:
@@ -18,9 +19,10 @@ settings:
 practices:
   delusional_amplifier:
     enabled: true
+    priority: 60
     title: Delusional Amplifier
     instruction: >-
-      Name the one timid axis (speed, tokens, simplicity, ergonomics,
+      Name the timid axis (speed, tokens, simplicity, ergonomics,
       reliability); re-aim 10x-100x, no bloat; lock 1-3 invariants.
     opt_out_patterns:
       - '\b(no|not|non[- ]?|don''?t|do\s+not|skip|without|avoid|drop)\s+(?:(?:want|need|make|making)\s+(?:it\s+|this\s+|the\s+prompt\s+)?(?:to\s+)?)?(?:be\s+)?delusional\b'
@@ -28,34 +30,82 @@ practices:
 
   lauren_tan_verification:
     enabled: true
+    priority: 85
     title: Lauren Tan Verification
     instruction: >-
       Require a scripted, runnable end-to-end loop on the real surface with
-      durable proof (logs/screenshots/state), isolated side effects, and
-      teardown; encode recurring failures as deterministic checks.
+      durable proof (logs/screenshots/state), isolated side effects, teardown;
+      encode recurring failures as deterministic checks.
     opt_out_patterns:
       - '\b(no|skip|without|omit|drop|don''?t\s+(?:include|add|want|need|use)|do\s+not\s+(?:include|add|want|need|use))\s+(?:lauren\s+tan\s+)?verif(y|ication)\b'
 
   plan_invariants_and_gate:
     enabled: true
+    priority: 90
     title: Plan Invariants & Objective Gate
     instruction: >-
-      Lock explicit invariants, state blast radius and reversibility, and end
-      with an objective, runnable verification gate (command + expected output)
-      that proves success without self-reporting.
+      Lock invariants, state blast radius and reversibility, and end with an
+      objective, runnable verification gate (command + expected output) proving
+      success without self-reporting.
     opt_out_patterns:
       - '\b(no|skip|without|omit)\s+(verification\s+)?gate\b'
       - '\b(quick|rough)\s+sketch\s+only\b'
 
   skill_router_discipline:
     enabled: true
+    priority: 90
     title: Skill Routing Discipline
     instruction: >-
       Never guess skill names. Call `skill_route` with `{task}` first; honor
-      `needs_skill:false` and `degraded:true`; `skill_load` only after it
+      `needs_skill:false` / `degraded:true`; `skill_load` only after it
       clears the gate.
     opt_out_patterns:
       - '\b(skip|bypass|ignore|without)\s+skill[-_ ]?rout(e|er|ing)\b'
+
+  prove_it_works:
+    enabled: true
+    priority: 100
+    title: Prove It Works
+    instruction: >-
+      Never claim fixed, passing, or done without running the exact verification command in this turn and reading its full output.
+    opt_out_patterns:
+      - '\b(no|skip|without|omit|don''?t\s+(?:run|verify|test))\s+(?:the\s+)?(?:verification|verify|tests?|checks?)\b'
+
+  repro_first:
+    enabled: true
+    priority: 95
+    title: Repro First
+    instruction: >-
+      Reproduce the failure and trace root cause before patching. Fix the source, not symptoms; never silence errors with empty catches or dummy defaults.
+    opt_out_patterns:
+      - '\b(skip|no|without|omit)\s+(?:the\s+)?(?:repro|reproduction|reproducing|reproduce)\b'
+
+  baseline_first:
+    enabled: true
+    priority: 75
+    title: Baseline First
+    instruction: >-
+      Measure an unchanged baseline first. Re-run identical benchmarks and full tests after each edit; revert if speedup is unmeasured.
+    opt_out_patterns:
+      - '\b(skip|no|without|omit)\s+(?:the\s+)?(?:baseline|benchmarks?|benchmarking|measurements?)\b'
+
+  surgical_scope:
+    enabled: true
+    priority: 70
+    title: Surgical Scope
+    instruction: >-
+      Match existing repo patterns and helpers before inventing new ones. Write minimum code needed; avoid speculative abstractions or unrequested edits.
+    opt_out_patterns:
+      - '\b(?:rewrite|refactor|overhaul)\s+(?:the\s+)?(?:whole|entire|everything|all)\b'
+      - '\b(?:don''?t|do\s+not)\s+(?:keep\s+it\s+)?(?:minimal|small|surgical)\b'
+
+  wsl_t3_repo_discipline:
+    enabled: true
+    priority: 80
+    title: WSL_T3 Repo Discipline
+    instruction: "In wsl_t3: work on a feature branch (never main), keep runtime deps zero, and prove changes with bash scripts/verify.sh."
+    cwd_patterns:
+      - '(?:^|[\\\\/])wsl_t3(?:$|[\\\\/-])'
 
 intents:
   create_prompt:
@@ -64,10 +114,19 @@ intents:
       The user is asking to write, design, draft, refine, or improve an LLM or
       agent prompt, system prompt, or reusable prompt template.
     match_patterns:
-      - '\b(create|write|draft|design|craft|build|generate|make|improve|refine|rewrite)\s+(a|an|me\s+a|the|this)?\s*(new\s+|better\s+|system\s+|agent\s+|reusable\s+)?prompt\b'
+      - '\b(?:give\s+me|need|get|write|create|draft|design|craft|build|make|generate|improve|refine|rewrite)\s+(?:(?:me|a|an|the|this|that|another|one|some)\s+)?(?:[\w<>''-]+\s+){0,2}prompts?\b'
+      - '\bturn\b.{0,60}?\binto\s+(?:(?:a|an|another|the|this)\s+)?(?:[\w<>''-]+\s+){0,2}prompts?\b'
+      - '\bprompt\s+for\s+(?:a|an|another|the|this)\b'
+      - '\b(handoff|copy[- ]paste)\s+prompts?\b'
       - '\bprompt\s+(template|engineering|design|for\s+an?\s+agent)\b'
     exclude_patterns:
       - '\bprompt\s+(shim|hook|injection|command\s+prompt|shell\s+prompt)\b'
+      - '\b(shell|command|terminal|bash)\s+prompts?\b'
+      - '\brevert(s|ed|ing)?\b'
+      - '\bprint\s+(to|out)\b'
+      - '\b(run|execute|paste|open|follow|use)\s+(the|this|that|above|those|it)\b[^.!?\n]{0,25}?\bprompts?\b'
+      - '\bgive\s+me\s+the\s+(implementation|code|fix|answer|output)\b'
+      - '\b(don''?t|do\s+not|no\s+need|not\s+need|without|no)\b[^.!?\n]{0,40}?\bprompts?\b'
     practices:
       - delusional_amplifier
       - lauren_tan_verification
@@ -79,9 +138,13 @@ intents:
       roadmap, or step-by-step execution strategy before coding.
     match_patterns:
       - '(^|\s)/plan\b'
-      - '\b(create|make|write|draft|build|design)\s+(a|an|me\s+a|the)?\s*(detailed\s+|implementation\s+|execution\s+|migration\s+)?plan\b'
-      - '\b(architect|plan\s+out|design\s+a\s+strategy\s+for)\b'
-    exclude_patterns: []
+      - '\b(?:create|make|write|draft|build|design|give\s+me|need|put\s+together|lay\s+out)\s+(?:(?:me|a|an|the|this|that|one|another|some)\s+)?(?:[\w<>''-]+\s+){0,2}plans?\b'
+      - '\b(?:a|an|the|my|this|your|our)\s+(?:[\w<>''-]+\s+){0,1}plan\s+(?:for|to)\b'
+      - '\bplan\s+to\b'
+      - '\b(architect|design\s+a\s+strategy\s+for)\b'
+    exclude_patterns:
+      - '\b(commit|push|execute|implement|follow|run|carry\s+out|apply|ship)\s+(the|this|that|above|these|those|it)\b[^.!?\n]{0,25}?\bplan\b'
+      - '\b(don''?t|do\s+not|no\s+need|not\s+need|without|no)\b[^.!?\n]{0,40}?\bplans?\b'
     practices:
       - delusional_amplifier
       - plan_invariants_and_gate
@@ -98,3 +161,104 @@ intents:
       - '\b(create|write|build|author)\s+(a|an)?\s*skill\b'
     practices:
       - skill_router_discipline
+
+  build_feature:
+    enabled: true
+    description: >-
+      The user wants a new feature, endpoint, widget, page, or capability built or added. Not build-tool or build-error questions.
+    match_patterns:
+      - '\b(?:build|implement|add|create|make|develop|write)\s+(?:(?:me|us|a|an|the|this|that|new|another|some)\s+)*(?:[\w<>''-]+\s+){0,2}?(?:feature|endpoint|widget|component|page|screen|button|flow|integration|command|api|route|hook|service|dashboard)s?\b'
+      - '\b(?:add|enable|introduce)\s+(?:(?:a|an|the)\s+)?(?:[\w-]+\s+){0,2}?(?:mode|support|option|toggle|setting)s?\b'
+    exclude_patterns:
+      - '\b(?:run|rerun|re-run|fix|debug|investigate|check)\s+(?:the\s+|a\s+|this\s+|that\s+|my\s+)?build\b'
+      - '\bbuild\s+(?:failed|fails|failing|failure|failures|error|errors|broke|broken|log|logs|output|step|steps|cache|time|times|status|script)\b'
+      - '\b(?:docker|npm|yarn|pnpm|cargo|make|gradle|mvn|bazel|tsc|webpack|vite)\s+build\b'
+      - '\b(?:don''?t|do\s+not|no\s+need\s+to|not\s+need\s+to|never)\b[^.!?\n]{0,30}?\b(?:build|implement|add|create|make|develop|write)\b'
+      - '\b(?:implement|build|execute|follow|carry\s+out)\s+(?:the|this|that|these|those)\s+(?:plan|steps|spec|list)\b'
+    practices:
+      - surgical_scope
+      - prove_it_works
+
+  fix_bug:
+    enabled: true
+    description: >-
+      The user reports a bug, crash, failing or broken test, or wrong behavior and wants it debugged or fixed.
+    match_patterns:
+      - '\b(?:fix|debug|resolve|patch|repair|troubleshoot)\s+(?:(?:this|that|the|a|an|my|our|these|those|some|any)\s+)?(?:[\w<>''.-]+\s+){0,3}?(?:bugs?|crash(?:es|ing)?|errors?|issues?|regressions?|failures?|exceptions?|leaks?|typos?|tests?|specs?|off-by-one|race\s+condition)\b'
+      - '\b(?:debug|diagnose)\s+(?:this|that|the|my|our|a|an|why|these|those|it)\b'
+      - '\bwhy\s+(?:is|are|was|were|does|do|did|won''?t|isn''?t|aren''?t|doesn''?t|don''?t|didn''?t|keeps?)\b[^.!?\n]{0,60}?\b(?:fail\w*|broken|break\w*|crash\w*|error\w*|throw\w*|hang\w*|wrong|drop\w*|lost|lose|loses|miss\w*|skip\w*)\b'
+      - '\b(?:broken|failing|flaky|erroring|crashing)\s+(?:tests?|specs?|suite|checks?|build|pipeline|case|job)\b'
+      - '\b(?:is|are|was|keeps?|keep)\s+(?:broken|failing|crashing|erroring|throwing)\b'
+    stack_trace_patterns:
+      - '\b(?:why|help|fix|debug|failing|crash\w*|error|happening)\b'
+    exclude_patterns:
+      - '\b(?:don''?t|do\s+not|no\s+need\s+to|not\s+need\s+to|never|without)\s+(?:\w+\s+){0,2}?(?:fix\w*|debug\w*|patch\w*|resolve\w*|repair\w*|touch|chase)\b'
+      - '\bjust\s+(?:explain|describe|summari[sz]e|walk\s+me|tell\s+me)\b'
+    practices:
+      - repro_first
+      - prove_it_works
+
+  optimize:
+    enabled: true
+    description: >-
+      The user wants code, a query, a build, or a service made faster, leaner, lower in latency or memory, or profiled for performance.
+    match_patterns:
+      - '\b(?:optimi[sz]e|optimi[sz]ing|optimi[sz]ation)\b'
+      - '\bsp(?:eed|ed)\s+up\b'
+      - '\bmake\s+(?:(?:it|this|that|the|our|my)\s+)?(?:[\w-]+\s+){0,2}?(?:faster|quicker|leaner)\b'
+      - '\breduce\s+(?:the\s+|our\s+|this\s+)?(?:[\w-]+\s+)?(?:latency|memory|footprint|runtime|cpu|startup\s+time|load\s+time|bundle\s+size|tail\s+latency|p99|cost)\b'
+      - '\bimprove\s+(?:the\s+|our\s+|this\s+)?(?:performance|throughput|latency|speed)\b'
+      - '\bprofile\s+(?:the\s+|this\s+|our\s+|my\s+)?(?:memory|cpu|performance|code|query|function|endpoint|app|hot\s+path)\b'
+    exclude_patterns:
+      - '\b(?:don''?t|do\s+not|no\s+need\s+to|not\s+need\s+to|never|skip|avoid)\s+(?:\w+\s+){0,2}?(?:optimi[sz]\w*|speed\s+up|make\s+\w+\s+faster)\b'
+      - '\bpremature\s+optimi[sz]ation\b'
+    practices:
+      - baseline_first
+      - prove_it_works
+
+  ship_claim:
+    enabled: true
+    description: >-
+      The user asks whether work is ready to ship, merge, or release, or wants it marked done or verified.
+    match_patterns:
+      - '\bready\s+(?:to|for)\s+(?:ship|shipping|merge|merging|release|releasing|deploy|deploying|prod|production|landing|land)\b'
+      - '\b(?:can|could|should|may|shall)\s+(?:we|i|you)\s+(?:ship|merge|release|deploy|land)\b'
+      - '\bis\s+(?:this|it|that|everything)\s+(?:\w+\s+){0,2}?(?:ready|good\s+to\s+go|done|complete|finished|working|passing|fixed)\b'
+      - '\bmark\s+(?:this|it|that|these|the\s+\w+)\s+(?:as\s+)?(?:done|complete|completed|finished|fixed|resolved)\b'
+      - '\bverify\s+(?:it|this|that)\s+(?:works?|passes|passing|is\s+fixed|is\s+done)\b'
+      - '\bprove\s+(?:it|this|that)\s+(?:works?|passes|passing|is\s+fixed|is\s+done)\b'
+    exclude_patterns:
+      - '\bnot\s+(?:yet\s+|quite\s+|really\s+)?(?:ready|done|good\s+to\s+go|finished|complete|passing|working)\b'
+      - '\b(?:don''?t|do\s+not|never|no\s+need\s+to|not\s+need\s+to|shouldn''?t|should\s+not)\s+(?:\w+\s+){0,2}?(?:ship|merge|release|deploy|mark|call)\b'
+    practices:
+      - prove_it_works
+
+  review_and_fix:
+    enabled: false
+    description: >-
+      The user asks for a code review of changes and wants the findings fixed in the same pass. Shadow intent, dormant until corpus-gated.
+    match_patterns:
+      - '\breview\b[^.!?\n]{0,60}?\b(?:and|then)\s+(?:fix|fixes|patch|address|resolve|repair)\b'
+      - '\breview\s+(?:and|&)\s+fix\b'
+      - '\bcode\s+review\b[^.!?\n]{0,60}?\b(?:fix|fixes|patch)\b'
+      - '\b(?:address|fix)\s+(?:the\s+|these\s+|all\s+|any\s+)?(?:review\s+)?(?:comments|feedback|findings|nits)\b'
+    exclude_patterns:
+      - '\b(?:don''?t|do\s+not|no\s+need\s+to|not\s+need\s+to|never|without)\s+(?:\w+\s+){0,2}?(?:fix\w*|review\w*|change\w*|touch|patch\w*)\b'
+      - '\bjust\s+(?:review|explain|summari[sz]e|critique)\b'
+    practices:
+      - repro_first
+      - prove_it_works
+
+  ship_git:
+    enabled: false
+    description: >-
+      The user asks to commit, push, merge, or open a pull request for the current work. Shadow intent, dormant until corpus-gated.
+    match_patterns:
+      - '\b(?:commit|push|merge|squash|rebase)\b'
+      - '\bgit\s+(?:commit|push|merge|rebase|pull)\b'
+      - '\b(?:open|create|make|raise|submit|file)\s+(?:a\s+|the\s+|an\s+|my\s+)?(?:pr|prs|pull\s+request|merge\s+request)\b'
+    exclude_patterns:
+      - '\b(?:don''?t|do\s+not|not\s+yet|no\s+need\s+to|not\s+need\s+to|never|hold\s+off\s+on|skip)\s+(?:\w+\s+){0,3}?(?:commit\w*|push\w*|merge\w*|rebase\w*|open|create|pr|ship)\b'
+      - '\b(?:the|a|an|most\s+recent|last|latest|previous|old|first)\s+(?:commits?|pushes|merges?)\b'
+    practices:
+      - prove_it_works

@@ -93,6 +93,25 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
+_FENCE_RE = re.compile(r"(`{3,})[\s\S]*?\1")
+_STACK_TRACE_RE = re.compile(
+    r"Traceback \(most recent call last\):|File \"[^\"]+\", line \d+|\b\w+(?:Error|Exception):"
+)
+
+
+def extract_features(prompt: str, cwd: str | None = None) -> dict[str, Any]:
+    """Cheap structural features for Layer 1. Fenced code is split out so pasted logs or snippets never match prose rules."""
+    text = prompt or ""
+    prose_text = _FENCE_RE.sub(" ", text)
+    return {
+        "prose_text": prose_text,
+        "code_text": "\n".join(m.group(0) for m in _FENCE_RE.finditer(text)),
+        "has_stack_trace": bool(_STACK_TRACE_RE.search(text)),
+        "starts_with_slash": prose_text.lstrip().startswith("/"),
+        "cwd": cwd or "",
+    }
+
+
 def _compile_list(patterns: list[str] | None, label: str) -> list[re.Pattern]:
     out = []
     for p in patterns or []:
@@ -128,10 +147,12 @@ def load_rules(path: Path | None = None) -> dict[str, Any]:
         practices[pid] = {
             "id": pid,
             "enabled": bool(spec.get("enabled", True)),
+            "priority": int(spec.get("priority", 50)),
             "title": str(spec.get("title") or pid),
             "instruction": str(spec.get("instruction") or "").strip(),
             "opt_out_re": _compile_list(spec.get("opt_out_patterns"), f"practices.{pid}.opt_out_patterns"),
             "opt_out_patterns": list(spec.get("opt_out_patterns") or []),
+            "cwd_re": _compile_list(spec.get("cwd_patterns"), f"practices.{pid}.cwd_patterns"),
         }
 
     intents: dict[str, dict[str, Any]] = {}
@@ -148,6 +169,8 @@ def load_rules(path: Path | None = None) -> dict[str, Any]:
             "description": str(spec.get("description") or iid).strip(),
             "match_re": _compile_list(spec.get("match_patterns"), f"intents.{iid}.match_patterns"),
             "exclude_re": _compile_list(spec.get("exclude_patterns"), f"intents.{iid}.exclude_patterns"),
+            "match_code": bool(spec.get("match_code", False)),
+            "stack_trace_re": _compile_list(spec.get("stack_trace_patterns"), f"intents.{iid}.stack_trace_patterns"),
             "practices": pids,
         }
 
@@ -155,6 +178,7 @@ def load_rules(path: Path | None = None) -> dict[str, Any]:
         "path": str(p),
         "hash": hashlib.sha256(raw_text.encode("utf-8")).hexdigest()[:16],
         "max_injected_tokens": int(settings.get("max_injected_tokens", 250)),
+        "session_cooldown_turns": int(settings.get("session_cooldown_turns", 25)),
         "global_opt_out_re": _compile_list(settings.get("global_opt_out_patterns"), "settings.global_opt_out_patterns"),
         "jev": {
             "enabled": bool(jev.get("enabled", True)),
@@ -196,15 +220,24 @@ def is_opted_out_globally(prompt: str, rules: dict[str, Any]) -> bool:
     return any(rx.search(prompt) for rx in rules["global_opt_out_re"])
 
 
-def match_deterministic(prompt: str, rules: dict[str, Any]) -> list[str]:
-    """Layer 1: return enabled intent IDs whose match_patterns hit and exclude_patterns do not."""
+def match_deterministic(prompt: str, rules: dict[str, Any], *, cwd: str | None = None) -> list[str]:
+    """Layer 1: return enabled intent IDs whose match_patterns hit and exclude_patterns do not.
+
+    Patterns run against fenced-code-stripped prose unless the intent sets match_code: true. A stack trace in the
+    prompt also lets an intent's stack_trace_patterns match prose (for structural fix_bug-style assists)."""
+    feats = extract_features(prompt, cwd)
+    prose = feats["prose_text"]
     hits: list[str] = []
     for iid, intent in rules["intents"].items():
         if not intent["enabled"]:
             continue
-        if any(rx.search(prompt) for rx in intent["match_re"]):
-            if not any(rx.search(prompt) for rx in intent["exclude_re"]):
-                hits.append(iid)
+        scope = prompt if intent.get("match_code") else prose
+        trace = feats["has_stack_trace"] and any(rx.search(prose) for rx in intent.get("stack_trace_re", []))
+        if not (trace or any(rx.search(scope) for rx in intent["match_re"])):
+            continue
+        if any(rx.search(scope) for rx in intent["exclude_re"]):
+            continue
+        hits.append(iid)
     return hits
 
 
@@ -452,6 +485,53 @@ def classify_jev(
     return {"intents": matched, "probs": probs, "cache": "miss", "degraded": False, "called": True, "reason": "ok", "cost_usd": cost}
 
 
+# ── Session dedup: inject once per session, re-inject on change or cooldown ──
+
+def _session_open(db_path: Path) -> sqlite3.Connection:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path), timeout=1.0)
+    conn.execute("PRAGMA busy_timeout = 1000")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS shim_sessions ("
+        "session_id TEXT PRIMARY KEY, intents_json TEXT, turn_count INTEGER, last_inject_turn INTEGER, ts REAL)"
+    )
+    return conn
+
+
+def _session_should_inject(session_id: str, intents: list[str], cooldown_turns: int, *, db_path: Path | None = None) -> bool:
+    """True when the practices block should be injected this turn. Fail-open: any SQLite error injects."""
+    if not session_id or not intents:
+        return True
+    wanted = sorted(set(intents))
+    try:
+        conn = _session_open(Path(db_path) if db_path else cache_path())
+    except (sqlite3.Error, OSError):
+        return True
+    try:
+        with conn:
+            row = conn.execute(
+                "SELECT intents_json, turn_count, last_inject_turn FROM shim_sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+            turn = (int(row[1]) if row else 0) + 1
+            now = time.time()
+            if row and sorted(set(json.loads(row[0]))) == wanted and (turn - int(row[2])) < cooldown_turns:
+                conn.execute(
+                    "UPDATE shim_sessions SET turn_count = ?, ts = ? WHERE session_id = ?", (turn, now, session_id)
+                )
+                return False
+            conn.execute(
+                "INSERT OR REPLACE INTO shim_sessions(session_id, intents_json, turn_count, last_inject_turn, ts) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (session_id, json.dumps(wanted), turn, turn, now),
+            )
+            return True
+    except (sqlite3.Error, ValueError, TypeError):
+        return True
+    finally:
+        conn.close()
+
+
 # ── Contradiction filtering, rendering, and evaluation ───────────────────────
 
 def filter_opt_outs(prompt: str, practice_ids: list[str], rules: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
@@ -473,11 +553,9 @@ def filter_opt_outs(prompt: str, practice_ids: list[str], rules: dict[str, Any])
     return active, suppressed
 
 
-def render_injection(intents: list[str], active_practices: list[dict[str, Any]], max_tokens: int) -> str:
-    """Render concise <prompt-best-practices> block within max_tokens."""
-    if not active_practices:
-        return ""
-    titles = ", ".join(p["title"] for p in active_practices)
+def _render_block(intents: list[str], practices: list[dict[str, Any]]) -> str:
+    """Render the <prompt-best-practices> block for exactly these practices, in the given order."""
+    titles = ", ".join(p["title"] for p in practices)
     header = (
         "<prompt-best-practices>\n"
         f"Matched intents: {', '.join(intents)}.\n"
@@ -485,25 +563,30 @@ def render_injection(intents: list[str], active_practices: list[dict[str, Any]],
         f"Begin your reply with one concise line: `Active practices: {titles}`.\n"
     )
     footer = "</prompt-best-practices>"
-    lines = [f"- {p['title']}: {p['instruction']}" for p in active_practices]
-    block = header + "\n".join(lines) + "\n" + footer
-    if tokmod.count(block) <= max_tokens:
-        return block
+    lines = [f"- {p['title']}: {p['instruction']}" for p in practices]
+    return header + "\n".join(lines) + "\n" + footer
 
-    # Trim instructions proportionally if user edited a very verbose practice
-    trimmed: list[str] = []
-    budget = max(40, max_tokens - tokmod.count(header + footer) - 4)
-    per_item = max(16, budget // max(1, len(active_practices)))
-    for p in active_practices:
-        prefix = f"- {p['title']}: "
-        body = p["instruction"]
-        words = body.split()
-        cur = prefix + body
-        while words and tokmod.count(cur) > per_item:
-            words.pop()
-            cur = prefix + " ".join(words) + "..."
-        trimmed.append(cur)
-    return header + "\n".join(trimmed) + "\n" + footer
+
+def pack_practices(intents: list[str], active_practices: list[dict[str, Any]], max_tokens: int) -> list[dict[str, Any]]:
+    """Priority-ordered whole-practice packing.
+
+    Practices are tried in (-priority, original order) order; each is kept whole only if the rendered block still
+    fits max_tokens. A practice that does not fit is dropped entirely, never cut mid-sentence. Kept practices are
+    returned in their original order so intent YAML ordering stays stable.
+    """
+    order = sorted(range(len(active_practices)), key=lambda i: -int(active_practices[i].get("priority", 50)))
+    kept: set[int] = set()
+    for idx in order:
+        candidate = [p for i, p in enumerate(active_practices) if i in kept or i == idx]
+        if tokmod.count(_render_block(intents, candidate)) <= max_tokens:
+            kept.add(idx)
+    return [p for i, p in enumerate(active_practices) if i in kept]
+
+
+def render_injection(intents: list[str], active_practices: list[dict[str, Any]], max_tokens: int) -> str:
+    """Render the concise <prompt-best-practices> block: whole practices only, priority-packed into max_tokens."""
+    chosen = pack_practices(intents, active_practices, max_tokens)
+    return _render_block(intents, chosen) if chosen else ""
 
 
 def evaluate(
@@ -513,6 +596,7 @@ def evaluate(
     offline: bool = False,
     mode_override: str | None = None,
     no_cache: bool = False,
+    cwd: str | None = None,
 ) -> dict[str, Any]:
     """Run the full Layer 0 -> Layer 1 -> Layer 2 -> Contradiction Filter -> Render pipeline."""
     t0 = time.perf_counter()
@@ -526,7 +610,7 @@ def evaluate(
         return _empty_result("global_opt_out", t0)
 
     # Layer 1: deterministic YAML rules
-    l1_intents = match_deterministic(text, rules)
+    l1_intents = match_deterministic(text, rules, cwd=cwd)
 
     # Layer 2: Jev semantic classification
     mode = (mode_override or rules["jev"]["mode"] or "fallback").lower()
@@ -551,6 +635,7 @@ def evaluate(
             "l2_intents": [],
             "active_practices": [],
             "suppressed_practices": [],
+            "budget_dropped_practices": [],
             "text": "",
             "tokens": 0,
             "source": "none",
@@ -561,9 +646,18 @@ def evaluate(
     cand_pids: list[str] = []
     for iid in all_intents:
         cand_pids.extend(rules["intents"][iid]["practices"])
+    # cwd-scoped practices join only when an intent matched AND the working directory matches their cwd_patterns.
+    if cwd:
+        cand_pids.extend(
+            pid for pid, p in rules["practices"].items()
+            if p["enabled"] and any(rx.search(cwd) for rx in p.get("cwd_re", []))
+        )
 
     active, suppressed = filter_opt_outs(text, cand_pids, rules)
-    rendered = render_injection(all_intents, active, rules["max_injected_tokens"])
+    packed = pack_practices(all_intents, active, rules["max_injected_tokens"])
+    rendered = _render_block(all_intents, packed) if packed else ""
+    kept = {p["id"] for p in packed}
+    dropped = [p["id"] for p in active if p["id"] not in kept]
     source = (
         "yaml+jev" if (l1_intents and l2_intents)
         else ("yaml" if l1_intents else "jev")
@@ -573,9 +667,10 @@ def evaluate(
         "intents": all_intents,
         "l1_intents": l1_intents,
         "l2_intents": l2_intents,
-        "active_practices": [p["id"] for p in active],
-        "active_titles": [p["title"] for p in active],
+        "active_practices": [p["id"] for p in packed],
+        "active_titles": [p["title"] for p in packed],
         "suppressed_practices": suppressed,
+        "budget_dropped_practices": dropped,
         "text": rendered,
         "tokens": tokmod.count(rendered) if rendered else 0,
         "source": source,
@@ -599,6 +694,7 @@ def log_injection(host: str, payload: dict[str, Any], prompt: str, res: dict[str
             "turn_sha": hashlib.sha1(prompt.encode("utf-8", "replace")).hexdigest()[:12],
             "source": res["source"],
             "intents": res["intents"],
+            "tokens": int(res.get("tokens") or 0),
             "practices": res["active_practices"],
             "suppressed": res["suppressed_practices"],
             "rules_hash": rules.get("hash", ""),
@@ -618,6 +714,7 @@ def _empty_result(source: str, t0: float) -> dict[str, Any]:
         "active_practices": [],
         "active_titles": [],
         "suppressed_practices": [],
+        "budget_dropped_practices": [],
         "text": "",
         "tokens": 0,
         "source": source,
@@ -628,8 +725,17 @@ def _empty_result(source: str, t0: float) -> dict[str, Any]:
 
 # ── Host adapters ────────────────────────────────────────────────────────────
 
-def handle_host_payload(host: str, raw_stdin: str, *, rules: dict[str, Any] | None = None, offline: bool = False) -> dict[str, Any]:
-    """Adapt host hook stdin JSON to evaluate() and return host-specific stdout JSON."""
+def handle_host_payload(
+    host: str,
+    raw_stdin: str,
+    *,
+    rules: dict[str, Any] | None = None,
+    offline: bool = False,
+    session_db_path: Path | None = None,
+) -> dict[str, Any]:
+    """Adapt host hook stdin JSON to evaluate() and return host-specific stdout JSON.
+
+    Session dedup lives here, not in evaluate(), so evaluate() stays pure. `session_db_path` defaults to the L2 cache DB."""
     host = host.lower()
     raw = (raw_stdin or "").strip()
     if not raw:
@@ -661,7 +767,16 @@ def handle_host_payload(host: str, raw_stdin: str, *, rules: dict[str, Any] | No
 
     if rules is None:
         rules = load_rules()
-    res = evaluate(prompt, rules=rules, offline=offline)
+    cwd = str(payload.get("cwd") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    res = evaluate(prompt, rules=rules, offline=offline, cwd=cwd)
+    res["injected"] = res["text"]
+    session_id = str(payload.get("session_id") or payload.get("sessionId") or "")
+    if session_id and res["intents"] and res["injected"]:
+        # Key on intents AND rendered practice ids so a newly cwd-activated practice re-fires the injection.
+        session_key = sorted(res["intents"]) + sorted(f"practice:{p}" for p in res["active_practices"])
+        if not _session_should_inject(session_id, session_key, int(rules.get("session_cooldown_turns", 25)),
+                                      db_path=session_db_path):
+            res.update(injected="", text="", tokens=0, source="session_dedup", active_practices=[], matched=False)
     text = res["text"]
     if host == "raw":
         return res

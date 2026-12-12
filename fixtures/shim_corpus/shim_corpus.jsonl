@@ -324,3 +324,71 @@
 {"id": "create_plan:recall:0323", "intent": "create_plan:recall", "label": "neg", "src": "synthetic", "split": "tune", "text": "plan b is fine"}
 {"id": "create_plan:recall:0324", "intent": "create_plan:recall", "label": "neg", "src": "synthetic", "split": "tune", "text": "what is the plan status"}
 {"id": "create_plan:recall:0325", "intent": "create_plan:recall", "label": "neg", "src": "synthetic", "split": "tune", "text": "explain the plan file format"}
+{"id": "build_feature:0000", "intent": "build_feature", "label": "pos", "src": "synthetic", "split": "tune", "text": "build me a new feature for exporting reports to CSV"}
+{"id": "build_feature:0001", "intent": "build_feature", "label": "pos", "src": "synthetic", "split": "tune", "text": "implement a new endpoint for user preferences"}
+{"id": "build_feature:0002", "intent": "build_feature", "label": "pos", "src": "synthetic", "split": "tune", "text": "add dark mode to the settings page"}
+{"id": "build_feature:0003", "intent": "build_feature", "label": "pos", "src": "synthetic", "split": "tune", "text": "create a widget that shows weekly totals"}
+{"id": "build_feature:0004", "intent": "build_feature", "label": "pos", "src": "synthetic", "split": "tune", "text": "we need to build a new dashboard page for admins"}
+{"id": "build_feature:0005", "intent": "build_feature", "label": "pos", "src": "synthetic", "split": "tune", "text": "implement a CLI command that prints release notes"}
+{"id": "build_feature:0006", "intent": "build_feature", "label": "pos", "src": "synthetic", "split": "held", "text": "build a settings screen for notification preferences"}
+{"id": "build_feature:0007", "intent": "build_feature", "label": "pos", "src": "synthetic", "split": "held", "text": "add support for SSO login to the admin console"}
+{"id": "build_feature:0008", "intent": "build_feature", "label": "pos", "src": "synthetic", "split": "held", "text": "make a new API route for bulk invoice exports"}
+{"id": "build_feature:0009", "intent": "build_feature", "label": "pos", "src": "synthetic", "split": "held", "text": "develop a feature for staged rollouts of flags"}
+{"id": "build_feature:0010", "intent": "build_feature", "label": "neg", "src": "synthetic", "split": "tune", "text": "what does the build step do in this repo"}
+{"id": "build_feature:0011", "intent": "build_feature", "label": "neg", "src": "synthetic", "split": "tune", "text": "explain how the endpoint routing works"}
+{"id": "build_feature:0012", "intent": "build_feature", "label": "neg", "src": "synthetic", "split": "tune", "text": "docker build is hanging on the base image"}
+{"id": "build_feature:0013", "intent": "build_feature", "label": "neg", "src": "synthetic", "split": "held", "text": "the widget renders blank after the last deploy"}
+{"id": "build_feature:0014", "intent": "build_feature", "label": "neg", "src": "synthetic", "split": "held", "text": "the build cache is stale after the last merge"}
+{"id": "build_feature:0015", "intent": "build_feature", "label": "negated", "src": "synthetic", "split": "tune", "text": "don't build a new feature yet, just the spec"}
+{"id": "build_feature:0016", "intent": "build_feature", "label": "negated", "src": "synthetic", "split": "held", "text": "no need to add dark mode this sprint"}
+{"id": "fix_bug:0000", "intent": "fix_bug", "label": "pos", "src": "synthetic", "split": "tune", "text": "Fix the off-by-one bug in pagination.py line 42"}
+{"id": "fix_bug:0001", "intent": "fix_bug", "label": "pos", "src": "synthetic", "split": "tune", "text": "debug this crash in the upload handler"}
+{"id": "fix_bug:0002", "intent": "fix_bug", "label": "pos", "src": "synthetic", "split": "tune", "text": "why is the export job failing on empty input"}
+{"id": "fix_bug:0003", "intent": "fix_bug", "label": "pos", "src": "synthetic", "split": "tune", "text": "there's a broken test in the parser suite"}
+{"id": "fix_bug:0004", "intent": "fix_bug", "label": "pos", "src": "synthetic", "split": "tune", "text": "fix the race condition in the cache warmer"}
+{"id": "fix_bug:0005", "intent": "fix_bug", "label": "pos", "src": "synthetic", "split": "tune", "text": "Fix the login error that shows up after logout"}
+{"id": "fix_bug:0006", "intent": "fix_bug", "label": "pos", "src": "synthetic", "split": "held", "text": "debug why the webhook retries keep failing"}
+{"id": "fix_bug:0007", "intent": "fix_bug", "label": "pos", "src": "synthetic", "split": "held", "text": "fix the nightly sync, it keeps crashing"}
+{"id": "fix_bug:0008", "intent": "fix_bug", "label": "pos", "src": "synthetic", "split": "held", "text": "the parser is broken on unicode input, can you help"}
+{"id": "fix_bug:0009", "intent": "fix_bug", "label": "pos", "src": "synthetic", "split": "held", "text": "why does the csv export drop the last row"}
+{"id": "fix_bug:0010", "intent": "fix_bug", "label": "neg", "src": "synthetic", "split": "tune", "text": "what causes off-by-one errors in pagination code"}
+{"id": "fix_bug:0011", "intent": "fix_bug", "label": "neg", "src": "synthetic", "split": "tune", "text": "explain the difference between a bug and a defect"}
+{"id": "fix_bug:0012", "intent": "fix_bug", "label": "neg", "src": "synthetic", "split": "tune", "text": "add a regression test for the parser"}
+{"id": "fix_bug:0013", "intent": "fix_bug", "label": "neg", "src": "synthetic", "split": "held", "text": "the release notes need a bug fixes section"}
+{"id": "fix_bug:0014", "intent": "fix_bug", "label": "neg", "src": "synthetic", "split": "held", "text": "the crash reporter UI looks nice on mobile"}
+{"id": "fix_bug:0015", "intent": "fix_bug", "label": "negated", "src": "synthetic", "split": "tune", "text": "don't fix the bug yet, just explain why it happens"}
+{"id": "fix_bug:0016", "intent": "fix_bug", "label": "negated", "src": "synthetic", "split": "held", "text": "no need to debug this, just explain the flow"}
+{"id": "optimize:0000", "intent": "optimize", "label": "pos", "src": "synthetic", "split": "tune", "text": "optimize this query, it scans the whole table"}
+{"id": "optimize:0001", "intent": "optimize", "label": "pos", "src": "synthetic", "split": "tune", "text": "speed up the parser on large inputs"}
+{"id": "optimize:0002", "intent": "optimize", "label": "pos", "src": "synthetic", "split": "tune", "text": "reduce latency on the checkout endpoint"}
+{"id": "optimize:0003", "intent": "optimize", "label": "pos", "src": "synthetic", "split": "tune", "text": "make it faster, the batch job takes forever"}
+{"id": "optimize:0004", "intent": "optimize", "label": "pos", "src": "synthetic", "split": "tune", "text": "profile memory usage in the image pipeline"}
+{"id": "optimize:0005", "intent": "optimize", "label": "pos", "src": "synthetic", "split": "tune", "text": "reduce the bundle size for the landing page"}
+{"id": "optimize:0006", "intent": "optimize", "label": "pos", "src": "synthetic", "split": "held", "text": "improve the throughput of the ingest worker"}
+{"id": "optimize:0007", "intent": "optimize", "label": "pos", "src": "synthetic", "split": "held", "text": "this report generator is too slow, make it quicker"}
+{"id": "optimize:0008", "intent": "optimize", "label": "pos", "src": "synthetic", "split": "held", "text": "we should optimize the nightly reindex before Monday"}
+{"id": "optimize:0009", "intent": "optimize", "label": "pos", "src": "synthetic", "split": "held", "text": "speed up the test suite, it takes twenty minutes"}
+{"id": "optimize:0010", "intent": "optimize", "label": "neg", "src": "synthetic", "split": "tune", "text": "the optimizer pass removed the dead branch"}
+{"id": "optimize:0011", "intent": "optimize", "label": "neg", "src": "synthetic", "split": "tune", "text": "my spreadsheet formulas are slow to load"}
+{"id": "optimize:0012", "intent": "optimize", "label": "neg", "src": "synthetic", "split": "tune", "text": "what is the time complexity of quicksort"}
+{"id": "optimize:0013", "intent": "optimize", "label": "neg", "src": "synthetic", "split": "held", "text": "that was a faster way to write the loop"}
+{"id": "optimize:0014", "intent": "optimize", "label": "neg", "src": "synthetic", "split": "held", "text": "the speed of light is constant in vacuum"}
+{"id": "optimize:0015", "intent": "optimize", "label": "negated", "src": "synthetic", "split": "tune", "text": "don't optimize this yet, correctness comes first"}
+{"id": "optimize:0016", "intent": "optimize", "label": "negated", "src": "synthetic", "split": "held", "text": "premature optimization is the root of evil here"}
+{"id": "ship_claim:0000", "intent": "ship_claim", "label": "pos", "src": "synthetic", "split": "tune", "text": "is this ready to ship"}
+{"id": "ship_claim:0001", "intent": "ship_claim", "label": "pos", "src": "synthetic", "split": "tune", "text": "mark this done once the tests pass"}
+{"id": "ship_claim:0002", "intent": "ship_claim", "label": "pos", "src": "synthetic", "split": "tune", "text": "ready to merge after the review?"}
+{"id": "ship_claim:0003", "intent": "ship_claim", "label": "pos", "src": "synthetic", "split": "tune", "text": "verify it works end to end before we ship"}
+{"id": "ship_claim:0004", "intent": "ship_claim", "label": "pos", "src": "synthetic", "split": "tune", "text": "can we ship this today"}
+{"id": "ship_claim:0005", "intent": "ship_claim", "label": "pos", "src": "synthetic", "split": "tune", "text": "prove it passes on a clean checkout"}
+{"id": "ship_claim:0006", "intent": "ship_claim", "label": "pos", "src": "synthetic", "split": "held", "text": "is it ready for production"}
+{"id": "ship_claim:0007", "intent": "ship_claim", "label": "pos", "src": "synthetic", "split": "held", "text": "could we merge this before lunch"}
+{"id": "ship_claim:0008", "intent": "ship_claim", "label": "pos", "src": "synthetic", "split": "held", "text": "is this migration working now or not"}
+{"id": "ship_claim:0009", "intent": "ship_claim", "label": "pos", "src": "synthetic", "split": "held", "text": "mark the ticket as done once qa signs off"}
+{"id": "ship_claim:0010", "intent": "ship_claim", "label": "neg", "src": "synthetic", "split": "tune", "text": "what does the ship button do in the admin panel"}
+{"id": "ship_claim:0011", "intent": "ship_claim", "label": "neg", "src": "synthetic", "split": "tune", "text": "explain how the merge sort works on lists"}
+{"id": "ship_claim:0012", "intent": "ship_claim", "label": "neg", "src": "synthetic", "split": "tune", "text": "I shipped the parser last week, thanks"}
+{"id": "ship_claim:0013", "intent": "ship_claim", "label": "neg", "src": "synthetic", "split": "held", "text": "the release notes mention the old deploy script"}
+{"id": "ship_claim:0014", "intent": "ship_claim", "label": "neg", "src": "synthetic", "split": "held", "text": "is the coffee machine still working in the kitchen"}
+{"id": "ship_claim:0015", "intent": "ship_claim", "label": "negated", "src": "synthetic", "split": "tune", "text": "not ready to ship, the logging is still broken"}
+{"id": "ship_claim:0016", "intent": "ship_claim", "label": "negated", "src": "synthetic", "split": "held", "text": "don't ship this until the audit is finished"}

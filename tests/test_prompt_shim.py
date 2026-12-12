@@ -70,9 +70,12 @@ def test_layer1_deterministic_intents_and_token_budget():
     r_excl = prompt_shim.evaluate("Refactor the prompt shim regex compiler", rules=rules, offline=True)
     assert not r_excl["matched"] and r_excl["intents"] == []
 
-    # Ordinary coding prompt produces 0 tokens offline
-    r_ord = prompt_shim.evaluate("Fix the off-by-one bug in pagination.py line 42", rules=rules, offline=True)
+    # Non-matching prompt produces 0 tokens offline
+    r_ord = prompt_shim.evaluate("What port does the dev server listen on?", rules=rules, offline=True)
     assert not r_ord["matched"] and r_ord["tokens"] == 0
+
+    r_bug = prompt_shim.evaluate("Fix the off-by-one bug in pagination.py line 42", rules=rules, offline=True)
+    assert r_bug["matched"] and "fix_bug" in r_bug["intents"]
 
 
 def test_per_practice_contradiction_opt_out():
