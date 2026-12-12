@@ -222,11 +222,65 @@ def test_match_deterministic_cwd_is_optional_and_backward_compatible():
     assert prompt_shim.match_deterministic(text, rules) == prompt_shim.match_deterministic(text, rules, cwd="/x")
 
 
+GATED_INTENTS = {"create_plan", "create_prompt", "build_feature", "fix_bug", "optimize", "ship_claim"}
+
+
+def _match(text, rules=None):
+    return prompt_shim.match_deterministic(text, rules or prompt_shim.load_rules())
+
+
+def test_build_feature_matches_and_excludes_build_tooling():
+    rules = prompt_shim.load_rules()
+    assert "build_feature" in _match("build me a new feature", rules)
+    assert "build_feature" not in _match("run the build", rules)
+    assert "build_feature" not in _match("docker build failed on the base image", rules)
+    assert "build_feature" not in _match("don't build a new feature yet", rules)
+
+
+def test_fix_bug_matches_and_stack_trace_assist():
+    rules = prompt_shim.load_rules()
+    for text in ("Fix the off-by-one bug in pagination.py line 42", "debug this crash",
+                 "why is the importer failing", "there's a broken test in the parser"):
+        assert "fix_bug" in _match(text, rules), text
+    trace = "Traceback (most recent call last):\n  File \"app.py\", line 9, in run\nKeyError: 'k'"
+    assert "fix_bug" in _match(f"Help, this keeps happening:\n{trace}", rules)
+    assert "fix_bug" not in _match(trace, rules)  # pasted trace without a prose cue
+    assert "fix_bug" not in _match("don't fix the bug yet, just explain why", rules)
+
+
+def test_optimize_matches_and_excludes_negated_and_premature():
+    rules = prompt_shim.load_rules()
+    for text in ("optimize this query", "speed up the parser", "reduce latency", "make it faster",
+                 "profile memory usage"):
+        assert "optimize" in _match(text, rules), text
+    assert "optimize" not in _match("don't optimize this yet", rules)
+    assert "optimize" not in _match("premature optimization is the root of evil", rules)
+
+
+def test_ship_claim_matches_and_excludes_negated():
+    rules = prompt_shim.load_rules()
+    for text in ("is this ready to ship", "mark this done", "ready to merge", "verify it works",
+                 "can we ship this", "prove it passes"):
+        assert "ship_claim" in _match(text, rules), text
+    assert "ship_claim" not in _match("not ready to ship", rules)
+    assert "ship_claim" not in _match("don't ship this", rules)
+
+
+def test_shadow_intents_ship_disabled():
+    rules = prompt_shim.load_rules()
+    assert rules["intents"]["review_and_fix"]["enabled"] is False
+    assert rules["intents"]["ship_git"]["enabled"] is False
+    assert [p for p in rules["intents"]["review_and_fix"]["practices"]] == ["repro_first", "prove_it_works"]
+    assert rules["intents"]["ship_git"]["practices"] == ["prove_it_works"]
+    assert "review_and_fix" not in _match("review this and fix the issues", rules)
+    assert "ship_git" not in _match("commit and push this", rules)
+
+
 def test_corpus_gate_per_intent_precision_recall_and_no_negated_fire():
     rules = prompt_shim.load_rules()
     rows = _rows()
     gated = {i for i, v in rules["intents"].items() if v["enabled"]} & {r["intent"].split(":")[0] for r in rows}
-    assert {"create_plan", "create_prompt"} <= gated
+    assert gated == GATED_INTENTS, gated
     for scope, subset in (("overall", rows), ("held", [r for r in rows if r["split"] == "held"])):
         report = shim_review.replay(rules, subset)
         assert report["negated_fired"] == 0, (scope, report["negated_fired"])

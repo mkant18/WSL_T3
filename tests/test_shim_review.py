@@ -26,6 +26,7 @@ def test_budget_flags_intent_over_cap_and_rendered_overflow():
     r = _rules()
     r["practices"]["delusional_amplifier"]["instruction"] = "word " * 150
     r["practices"]["plan_invariants_and_gate"]["instruction"] = "word " * 150
+    r["max_injected_tokens"] = 250  # pin the cap this fixture was written against
     b = shim_review.budget(r)
     assert "create_plan" in b["over_cap_intents"]
     assert b["untrimmed_worst_case_tokens"] > b["cap"]
@@ -41,7 +42,7 @@ def test_replay_precision_and_negated():
         {"intent": "create_plan", "label": "pos", "text": "completely unrelated sentence about lunch"},
         {"intent": "create_plan", "label": "neg", "text": "write me a prompt for the new agent"},
         {"intent": "create_plan", "label": "negated", "text": "create a plan to refactor the auth module"},
-        {"intent": "ship_git", "label": "pos", "text": "commit and push"},  # intent absent from rules: skipped
+        {"intent": "absent_intent", "label": "pos", "text": "commit and push"},  # intent absent from rules: skipped
     ]
     rp = shim_review.replay(_rules(), rows)
     c = rp["intents"]["create_plan"]
