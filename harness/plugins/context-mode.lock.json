@@ -1,0 +1,15 @@
+{
+  "repo": "https://github.com/mksglu/context-mode",
+  "version": "2.2.14",
+  "commit": "714a05e5e48a8fc6c13c787ecfe908f9f4a0bbd8",
+  "license": "Elastic-2.0",
+  "install_dir": "~/.local/share/wsl_t3/plugins/context-mode/714a05e",
+  "sha256sums_sha256": "5be6620fce6d153add9f7840e8357378c20ad08aadad8c6a160b410818bba65f",
+  "bundle_hashes": {
+    "server.mjs": "066a31bd797d441382abe4bd577dd514db352022826f984cbd67a785bf1e541c",
+    "hook.mjs": "5ffb18ad8eb379697bc92b5a57504d7296226e7246d8d1c7a9da9b1889b2997c",
+    "cli.mjs": "37e0c12c5c3cabad77704ffcca780fc8693cc437d7b5b9f3aa7562c35bf6c526",
+    "run.mjs": "9a84f30105b7049060a3ce7a1fc4493b9380ff7beba899360dab36c4cf0fa0b8",
+    "search.mjs": "9a84f30105b7049060a3ce7a1fc4493b9380ff7beba899360dab36c4cf0fa0b8"
+  }
+}
