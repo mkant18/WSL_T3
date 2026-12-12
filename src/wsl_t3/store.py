@@ -403,7 +403,9 @@ class Store:
 
     # ---- skillopt: rejected_edits, opt_runs, skill_evals, telemetry_labels
     def put_rejected_edit(self, pillar, target, edit, score_delta, gate_reason, epoch=1, commit=True):
-        edit_json = edit if isinstance(edit, str) else json.dumps(edit)
+        from .telemetry import redact_secrets  # local import: telemetry imports store
+        edit_json = redact_secrets(edit if isinstance(edit, str) else json.dumps(edit))
+        gate_reason = redact_secrets(str(gate_reason))
         cur = self.db.execute(
             "insert into rejected_edits(ts, pillar, target, epoch, edit_json, score_delta, gate_reason) "
             "values(?,?,?,?,?,?,?)",

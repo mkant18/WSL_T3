@@ -460,7 +460,7 @@ assert len(hits) == 1 and hits[0]["level"] == "L0"
 print("shared memory MCP (L0/L1/L2 + secret guard) OK")
 PY
 
-hr "3o. SKILLOPT & CLOSED-LOOP SELF-IMPROVEMENT GATE (4-pillar sleep <=4k tokens, skill lint, telemetry-opt eval, SessionStart hook)"
+hr "3p. SKILLOPT & CLOSED-LOOP SELF-IMPROVEMENT GATE (4-pillar sleep <=4k tokens, skill lint, telemetry-opt eval, SessionStart hook)"
 uv run --quiet python - <<'PY'
 import json
 from pathlib import Path
@@ -471,7 +471,7 @@ assert n <= 400, f"wsl-t3-sleep token gate failed: {n}"
 audit._check_hook_artifact(json.loads(Path("harness/hooks/session-notice.json").read_text()))
 PY
 $W skillopt lint delusional-amplifier | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['ok'], d; print('skillopt lint OK:', d['tokens'], 'tokens')"
-$W telemetry-opt eval | python3 -c "import json,sys; d=json.load(sys.stdin); print('telemetry-opt eval:', d); assert d['secret_redaction_ok'] and d['precision'] >= 0.9 and d['recall'] >= 0.9, d"
+$W telemetry-opt eval | python3 -c "import json,sys; d=json.load(sys.stdin); print('telemetry-opt eval:', d); assert d['secret_redaction_ok'] and d['precision'] >= 0.9 and d['recall'] >= 0.9, d; assert d['held_cases'] > 0 and d['held_precision'] >= 0.9 and d['held_recall'] >= 0.9, d"
 $W sleep --prepare --no-issues --dry-run --json | python3 -c "import json,sys; d=json.load(sys.stdin); print('sleep prepare:', d['pillars'], 'total=%d' % d['total'], 'llm_tokens=%d' % d['llm_tokens']); assert d['llm_tokens']==0 and d['total']<=4000 and set(d['pillars'])=={'harness','shim','skill','telemetry'}, d"
 
 hr "4. FOOTPRINT"

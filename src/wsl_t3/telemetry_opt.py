@@ -463,6 +463,14 @@ def _fixture_cases(labels_path: Path | None) -> list[dict]:
         if not text:
             text = _synthetic_text(polarity, trigger)
         cases.append({"text": text, "true_polarity": polarity, "split": _split_for(text)})
+    # Inline cases carry their own text and an explicit split, so the held-out pool is exercised without session files.
+    for c in data.get("cases") or []:
+        if not isinstance(c, dict):
+            continue
+        text = str(c.get("text") or "")
+        polarity = str(c.get("polarity") or "").strip().upper()
+        if text and polarity in _POLARITIES:
+            cases.append({"text": text, "true_polarity": polarity, "split": c.get("split") or _split_for(text)})
     return cases
 
 
