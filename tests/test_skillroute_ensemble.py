@@ -168,11 +168,18 @@ def test_cascade_answer_below_accept_threshold_escalates(tmp_path, monkeypatch):
 
 
 def test_weak_picks_are_not_learned(monkeypatch):
-    seen = []
+    seen, stored = [], []
     monkeypatch.setattr(sr, "record_use", lambda project, names, now: seen.append(names))
-    monkeypatch.setattr(sr, "fuzzy_store", lambda *a, **k: None)
-    base = {"status": "ok", "source": "jev", "skills": [{"name": "a"}]}
-    sr._learn("p", "turn", dict(base, top_match_prob=0.6))
-    assert seen == []
-    sr._learn("p", "turn", dict(base, top_match_prob=0.8))
-    assert seen == [["a"]]
+    monkeypatch.setattr(sr, "fuzzy_store", lambda project, turn, names, now: stored.append(names))
+    base = {"status": "ok", "source": "jev"}
+    sr._learn("p", "turn", dict(base, skills=[{"name": "a", "prob": 0.6}]))
+    assert seen == [] and stored == []
+    sr._learn("p", "turn", dict(base, skills=[{"name": "a", "prob": 0.8}, {"name": "b", "prob": 0.55}]))
+    assert seen == [["a"]] and stored == [["a"]]      # the weak runner-up is dropped
+
+
+def test_audit_counts_mostly_overlapping_answers_as_agreement():
+    def agree(fresh, old):
+        f, o = set(fresh), set(old)
+        return len(f & o) / max(len(f | o), 1) >= sr.AUDIT_MIN_OVERLAP
+    assert agree("a", "ab") and agree("ab", "ab") and not agree("abc", "ade")

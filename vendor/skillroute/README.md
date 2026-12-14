@@ -35,7 +35,8 @@ non-degraded Jev answers and stored in the answer cache's SQLite file:
    hit rate falls under 0.6 (after 5 warm-up attempts) skips the cascade, probing every 10th turn.
 3. **Fuzzy reuse** - a turn >= 0.85 token-cosine (0.70 while over the daily pace) to a past Jev-answered turn (0.90 for "no skill
    needed") reuses that answer: `source: "fuzzy"`, 0 requests. Skills gone from the index = miss.
-4. **Shadow audit** - 1 in 10 fuzzy hits is re-checked with full Jev. Disagreement returns the
+4. **Shadow audit** - 1 in 10 fuzzy hits is re-checked with full Jev. Agreement means the two
+   skill sets overlap >= 0.5 (Jaccard). Disagreement returns the
    fresh answer (`cache: "audit"`) and deletes the stale row; under 90% agreement over the last
    20 audits (min 5) fuzzy reuse pauses for 24 h.
 
@@ -52,7 +53,7 @@ prompt shim write to, per day and per source.
 - **Hard cap:** at `cap - $0.01` `ask()` refuses to send anything (`degraded`, `budget: true`).
 - **Pacing:** today's spend is held to `(remaining budget) / (days left)`, so unspent days roll
   forward and the cap is never hit early. Over the allowance, routing serves only free tiers:
-  profile, exact cache, and fuzzy reuse at a looser similarity (0.55 / 0.80, no audits).
+  profile, exact cache, and fuzzy reuse at a looser similarity (0.70 / 0.80, no audits).
   `JEV_PACING=0` disables pacing; the hard cap stays.
 - A request with no reported cost, or one that timed out, is booked at $0.0003 so it never counts
   as free. An unreadable ledger fails closed. `skill_doctor` -> `budget` shows spend by source.
@@ -65,7 +66,7 @@ Stage-1 scores are per-batch softmaxes, comparable only inside one batch. So:
 - **Finalists per batch**: the top 3 of every batch (`PER_BATCH_TOP`), not a global top 8; stage 2 judges the union (<= `FINALISTS_MAX` 20). Final-pick agreement between two catalog layouts rose from 0.77 (global top 8 vs the other layout) to 0.89.
 - **Two-sided gate**: some skill applies if the best prior >= 0.40 *or* some batch's `1 - P(none)` >= 0.85 (`GATE_FLOOR`). Either alone misfired on the replay (best prior alone rejected a real turn that peaked at 0.39 in one layout; `1 - P(none)` alone passed "no skill" turns at 0.54-0.80); together 0 errors in both layouts. Only 20 turns, 2 of them negative, so recalibrate from the feedback log.
 - **Optional ensemble** (`SKILLROUTE_ENSEMBLE=1`, off by default): a second stage-1 pass with the skills dealt round-robin, run in parallel with the first (same latency), union of finalists, mean gate. About double the stage-1 cost, and only while today's spend is under 70% of the pacing allowance. Off because the replay showed no gain: against a leave-one-out consensus it scored F1 0.75 vs 0.79-0.81 for a single per-batch pass (n=18, so noisy). Turn it on only if the feedback log later shows it helps.
-- **Only convincing answers are learned or reused**: a full-catalog pick whose top match is under 0.70 is returned but never pinned into the hot set or stored for fuzzy reuse. Shadow audits count an answer as agreeing at >= 0.5 overlap (Jaccard), not exact equality, because layout noise reshuffles the tail.
+- **Only convincing answers are learned or reused**: a full-catalog pick whose match is under 0.70 is returned but never pinned (checked per pick) into the hot set or stored for fuzzy reuse. Shadow audits count an answer as agreeing at >= 0.5 overlap (Jaccard), not exact equality, because layout noise reshuffles the tail.
 
 ## Quality levers (measured on 12 real turns)
 

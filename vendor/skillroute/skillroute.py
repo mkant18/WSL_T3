@@ -959,9 +959,10 @@ def _learn(project: str | None, turn: str, result: dict) -> None:
     """Record a settled Jev answer: bump its skills, remember the turn for fuzzy reuse."""
     if not project or result.get("degraded") or result.get("status") != "ok" or result.get("source") != "jev":
         return
-    if result.get("skills") and float(result.get("top_match_prob", 1.0)) < CASCADE_ACCEPT:
-        return          # a weak pick must not be pinned or reused for free
-    names = [s["name"] for s in result.get("skills") or []]
+    picked = result.get("skills") or []
+    names = [s["name"] for s in picked if float(s.get("prob", 1.0)) >= CASCADE_ACCEPT]
+    if picked and not names:
+        return          # weak picks are returned but never pinned or reused for free
     now = _now()
     record_use(project, names, now)
     fuzzy_store(project, turn, names, now)
