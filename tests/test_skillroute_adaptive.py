@@ -193,11 +193,11 @@ def test_fuzzy_answer_naming_a_vanished_skill_is_a_miss(env):
 def test_negative_answers_need_a_closer_match(env):
     env.answer = {}                          # Jev says: no skill
     assert route(BASE)["needs_skill"] is False
-    a, b = sr._fuzzy_tokens(BASE), sr._fuzzy_tokens("polish the sonar display layout spacing HUD tweak rework redo")
+    a, b = sr._fuzzy_tokens(BASE), sr._fuzzy_tokens("polish the sonar display layout and spacing in the HUD panel again today")
     sim = sr._cos(a, b)
     assert sr.FUZZY_POS <= sim < sr.FUZZY_NEG
     env.s1.clear()
-    route("polish the sonar display layout spacing HUD tweak rework redo")
+    route("polish the sonar display layout and spacing in the HUD panel again today")
     assert env.s1                            # a positive would have been reused at this similarity
     env.s1.clear()
     assert route(NEAR)["source"] == "fuzzy"

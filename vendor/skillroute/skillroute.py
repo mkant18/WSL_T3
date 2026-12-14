@@ -110,12 +110,25 @@ WORKERS = 8
 # which skills share a batch, so its top 5 miss the right answer often; measured on 12 real turns
 # (F1 vs a wide consensus): 5 finalists 0.65, 8 -> 0.75, 12 -> 0.75. Stage 2 is ~5% of spend, so
 # 8 costs about +$0.00004 per call.
-FINALISTS = 8
+FINALISTS = 8              # the hot-set cascade's global top-N (one batch, so scores are comparable)
 SHORTLIST_FLOOR = 0.02
-# The decision gate is the stage-1 prior, not a separate yes/no question: a skill that
-# cannot beat its own batch's "none" option is not the answer, and a standalone
-# "does this need a skill" question scores 0.33-0.41 on turns that plainly need one.
+# Stage-1 scores are per-batch softmaxes, so they are only comparable inside a batch. Finalists
+# are therefore the top PER_BATCH_TOP of every batch (not a global top-N), and the "does any
+# skill apply" gate is two-sided: the best prior clears PRIOR_FLOOR, or some batch's
+# 1 - P(none) clears GATE_FLOOR. Replay on 20 real turns: best prior alone rejects a turn whose
+# single layout peaked at 0.39 (the other layout 0.69), 1 - P(none) alone lets "no skill" turns
+# through (0.54-0.80 vs >= 0.81 for real ones); together: 0 false accepts, 0 false rejects, in
+# both layouts and the ensemble. Batches are equal-sized (a short last batch inflates its
+# priors). Stage 2 judges the union, capped at FINALISTS_MAX.
+PER_BATCH_TOP = 3
+FINALISTS_MAX = 20
+GATE_FLOOR = 0.85
 PRIOR_FLOOR = 0.40
+# A second stage-1 pass with the skills dealt into different batches cancels the batch-mate
+# noise (one ordering flips 7-9 of 12 final picks). It doubles stage-1 spend, so it runs only
+# while today's Jev spend is under this share of the pacing allowance.
+ENSEMBLE = True
+ENSEMBLE_MAX_PACE = 0.7
 NEED_THRESHOLD = 0.5
 MATCH_THRESHOLD = 0.5
 # Multi-select: besides clearing MATCH_THRESHOLD, a secondary skill must score at least
@@ -616,7 +629,7 @@ def profile_check(skills: list[dict]) -> dict:
 MONTHLY_USD = 3.0
 BUDGET_RESERVE = 0.01       # stop this far under the cap: concurrent callers can overshoot by a request
 EST_REQUEST_USD = 0.0003
-FUZZY_SAVER_POS = 0.55      # while saving budget, near-misses are reused rather than sent to Jev
+FUZZY_SAVER_POS = 0.70      # while saving budget, near-misses are reused rather than sent to Jev
 FUZZY_SAVER_NEG = 0.80
 
 _BUDGET_SCHEMA = ("CREATE TABLE IF NOT EXISTS spend (day TEXT NOT NULL, source TEXT NOT NULL, "
@@ -727,7 +740,8 @@ CASCADE_WARMUP = 5          # always try the cascade for a project's first N att
 CASCADE_MIN_RATE = 0.6      # below this decayed hit rate the cascade costs more than it saves
 CASCADE_PROBE_EVERY = 10    # while off, retry on every Nth turn
 CASCADE_DECAY = 0.9
-FUZZY_POS = 0.75            # cosine needed to reuse a "use these skills" answer
+CASCADE_ACCEPT = 0.70       # an in-set answer must match at least this well, else escalate
+FUZZY_POS = 0.85            # cosine needed to reuse a "use these skills" answer
 FUZZY_NEG = 0.90            # a "no skill needed" answer is riskier to reuse
 FUZZY_MIN_TOKENS = 4
 FUZZY_ROWS = 300
@@ -1159,34 +1173,90 @@ def feedback_report(window_s: float = 900.0) -> dict:
 
 # ── Jev routing ──────────────────────────────────────────────────────────────
 
-def stage1(turn: str, skills: list[dict], timeout: float) -> tuple[list[tuple[float, dict]], int]:
-    starts = list(range(0, len(skills), BATCH))
+class Ranked(list):
+    """Stage-1 ranking [(prior, skill)] plus the order-robust views route() prefers.
 
-    def batch(start: int) -> dict:
-        group = skills[start:start + BATCH]
-        options = {f"S{start + i}": f"{s['name']}: {s['description'][:DESC_CHARS]}"
-                   for i, s in enumerate(group)}
+    `picks`: top PER_BATCH_TOP of every batch (priors are only comparable inside a batch).
+    `gate`: max over batches of 1 - P(none). Both stay None for a plain list (test fakes)."""
+    gate: float | None = None
+    picks: list | None = None
+
+
+def _layout(skills: list[dict], layout: int) -> list[list[dict]]:
+    """Equal-sized batches over the name-sorted catalog. layout 0 = contiguous blocks,
+    layout 1 = dealt round-robin, so every skill gets different batch-mates."""
+    ordered = sorted(skills, key=lambda s: s["name"])
+    n = len(ordered)
+    nb = max(-(-n // BATCH), 1)
+    if layout == 0:
+        q, r = divmod(n, nb)      # sizes differ by at most one: no short last batch
+        edges = [i * q + min(i, r) for i in range(nb + 1)]
+        return [ordered[edges[i]:edges[i + 1]] for i in range(nb)]
+    return [ordered[i::nb] for i in range(nb)]
+
+
+def stage1(turn: str, skills: list[dict], timeout: float, layout: int = 0) -> tuple[Ranked, int]:
+    groups = [g for g in _layout(skills, layout) if g]
+
+    def batch(group: list[dict]) -> dict:
+        options = {f"S{i}": f"{s['name']}: {s['description'][:DESC_CHARS]}" for i, s in enumerate(group)}
         options["none"] = "No listed skill is a specialised procedure for this turn"
         return ask({"turn": turn}, {"pick": {"type": "choice", "instructions": PICK_INSTRUCTION,
                                              "criteria": options}}, timeout=timeout)
 
-    replies: list[dict] = []
-    with ThreadPoolExecutor(max_workers=min(WORKERS, len(starts))) as pool:
-        for reply in pool.map(batch, starts):
-            replies.append(reply)
+    with ThreadPoolExecutor(max_workers=max(min(WORKERS, len(groups)), 1)) as pool:
+        replies = list(pool.map(batch, groups))
 
-    ranked: list[tuple[float, dict]] = []
-    for start, reply in zip(starts, replies):
+    ranked = Ranked()
+    picks: list[tuple[float, dict]] = []
+    gate = 0.0
+    for group, reply in zip(groups, replies):
         probs = reply["pick"]["probabilities"]
-        for key, prob in probs.items():
-            if key == "none":
-                continue
-            idx = int(key[1:])
-            if idx < len(skills):
-                ranked.append((float(prob), skills[idx]))
-    # Equal priors sort by name: dict/reply order must never decide the answer.
+        here = [(float(prob), group[int(key[1:])]) for key, prob in probs.items()
+                if key != "none" and int(key[1:]) < len(group)]
+        # Equal priors sort by name: dict/reply order must never decide the answer.
+        here.sort(key=lambda pair: (-round(pair[0], 6), pair[1]["name"]))
+        ranked.extend(here)
+        picks.extend(pair for pair in here[:PER_BATCH_TOP] if pair[0] >= SHORTLIST_FLOOR)
+        gate = max(gate, 1.0 - float(probs.get("none", 0.0)))
     ranked.sort(key=lambda pair: (-round(pair[0], 6), pair[1]["name"]))
-    return ranked, len(starts)
+    picks.sort(key=lambda pair: (-round(pair[0], 6), pair[1]["name"]))
+    ranked.picks, ranked.gate = picks[:FINALISTS_MAX], gate
+    return ranked, len(groups)
+
+
+def merge_stage1(a: Ranked, b: Ranked) -> Ranked:
+    """Union of two passes: best prior per skill, union of picks, the higher gate."""
+    def union(pairs):
+        best: dict[str, tuple[float, dict]] = {}
+        for p, s in pairs:
+            if s["name"] not in best or p > best[s["name"]][0]:
+                best[s["name"]] = (p, s)
+        return sorted(best.values(), key=lambda pair: (-round(pair[0], 6), pair[1]["name"]))
+
+    out = Ranked(union(list(a) + list(b)))
+    out.picks = union((a.picks or []) + (b.picks or []))[:FINALISTS_MAX]
+    out.gate = max(a.gate or 0.0, b.gate or 0.0)
+    return out
+
+
+def passes_gate(ranked: list, prior_floor: float = PRIOR_FLOOR) -> bool:
+    """Does any skill apply? Best prior >= prior_floor, or (per-batch) 1 - P(none) >= GATE_FLOOR."""
+    if not ranked:
+        return False
+    gate = getattr(ranked, "gate", None)
+    return ranked[0][0] >= prior_floor or (gate is not None and gate >= GATE_FLOOR)
+
+
+def ensemble_ok() -> bool:
+    """A second stage-1 pass only while Jev spend today is under ENSEMBLE_MAX_PACE of the allowance."""
+    if not ENSEMBLE or os.environ.get("SKILLROUTE_ENSEMBLE", "1").strip() == "0":
+        return False
+    try:
+        st = budget_state(_now())
+    except (sqlite3.Error, OSError, ValueError):
+        return False
+    return st["remaining"] > 0 and st["today"] < ENSEMBLE_MAX_PACE * st["allow_today"]
 
 
 def stage2(turn: str, finalists: list[tuple[float, dict]], timeout: float,
@@ -1389,10 +1459,13 @@ def route(turn: str, skills: list[dict], top_k: int = 3, use_jev: bool = True,
                 c_short = [(p, s) for p, s in c_ranked if p >= SHORTLIST_FLOOR][:FINALISTS]
                 c_chosen: list = []
                 c_judged: dict = {"needs_skill": 0.0, "matches": []}
-                if c_short and c_ranked[0][0] >= prior_floor:
+                if c_short and passes_gate(c_ranked, prior_floor):
                     c_left = max(MIN_STAGE2_SECONDS, budget - (time.time() - started))
                     c_judged = stage2(turn[:MAX_TASK_CHARS], c_short, c_left, need_threshold, match_threshold)
-                    c_chosen = select_helpful(c_judged["matches"], top_k, match_threshold, rel_floor)
+                    # An in-set answer must be convincing: a weak match here could beat a better
+                    # skill outside the hot set, and learning it would pin the mistake.
+                    if c_judged["matches"] and c_judged["matches"][0][0] >= CASCADE_ACCEPT:
+                        c_chosen = select_helpful(c_judged["matches"], top_k, match_threshold, rel_floor)
             except Exception as exc:  # noqa: BLE001 - a failed cascade is neither hit nor miss
                 if verbose:
                     print(f"[cascade skipped: {exc}]", file=sys.stderr)
@@ -1410,6 +1483,12 @@ def route(turn: str, skills: list[dict], top_k: int = 3, use_jev: bool = True,
 
     try:
         ranked, _calls = stage1(turn[:MAX_TASK_CHARS], skills, budget)
+        if audit_row is None and getattr(ranked, "gate", None) is not None and ensemble_ok():
+            try:
+                ranked = merge_stage1(ranked, stage1(turn[:MAX_TASK_CHARS], skills, budget, layout=1)[0])
+            except Exception as exc:  # noqa: BLE001 - the second pass is a bonus, never a failure
+                if verbose:
+                    print(f"[ensemble pass skipped: {exc}]", file=sys.stderr)
     except Exception as exc:  # noqa: BLE001 - transport errors and malformed replies
         # JevTimeout/RuntimeError mean "Jev could not answer"; a KeyError, TypeError
         # or ValueError here means the reply shape was wrong. Both are a fail-open
@@ -1419,13 +1498,17 @@ def route(turn: str, skills: list[dict], top_k: int = 3, use_jev: bool = True,
     if os.environ.get("SKILLROUTE_DEBUG"):
         print("[stage1]", ", ".join(f"{s['name']}={p:.3f}" for p, s in ranked[:8]), file=sys.stderr)
     best_prior = ranked[0][0] if ranked else 0.0
-    shortlist = [(p, s) for p, s in ranked if p >= SHORTLIST_FLOOR][:FINALISTS]
+    gate = ranked.gate if getattr(ranked, "gate", None) is not None else best_prior
+    if getattr(ranked, "picks", None) is not None:
+        shortlist = list(ranked.picks)
+    else:
+        shortlist = [(p, s) for p, s in ranked if p >= SHORTLIST_FLOOR][:FINALISTS]
     # A negative verdict is a real, expensive answer: cache it like a positive one.
-    if best_prior < prior_floor:
+    if not passes_gate(ranked, prior_floor):
         result = done(spent({"status": "ok", "source": "jev", "needs_skill": False, "skills": [],
-                             "best_prior": round(best_prior, 3),
+                             "best_prior": round(best_prior, 3), "gate": round(gate, 3),
                              "best_prior_name": ranked[0][1]["name"] if ranked else None,
-                             "reason": "no skill beat the prior floor"}))
+                             "reason": "no skill beat the gate floor"}))
         return settle(result)
     if not shortlist:
         result = done(spent({"status": "ok", "source": "jev", "needs_skill": False, "skills": [],
@@ -1462,7 +1545,7 @@ def route(turn: str, skills: list[dict], top_k: int = 3, use_jev: bool = True,
               "needs_skill_prob": round(judged["needs_skill"], 3),
               "top_match_prob": round(matches[0][0], 4) if matches else 0.0,
               "top_match_name": matches[0][1]["name"] if matches else None,
-              "best_prior": round(best_prior, 3)}
+              "best_prior": round(best_prior, 3), "gate": round(gate, 3)}
     return settle(done(spent(result)))
 
 
