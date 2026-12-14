@@ -214,6 +214,14 @@ def test_audit_agreement_serves_fuzzy_answer_and_costs_one_jev_pass(env, monkeyp
     assert len(env.s1) == 1 and r["source"] == "fuzzy" and r.get("audited") is True
 
 
+def test_audit_ignores_weak_picks_the_row_never_stored(env, monkeypatch):
+    env.answer = {"s3": 0.9, "s4": 0.65, "s5": 0.64}      # s4/s5 are returned but below CASCADE_ACCEPT
+    assert len(route(BASE)["skills"]) == 3
+    monkeypatch.setattr(sr, "AUDIT_EVERY", 1)
+    r = route(NEAR)
+    assert r["source"] == "fuzzy" and r.get("audited") is True      # same answer = agreement, row kept
+
+
 def test_audit_disagreement_returns_fresh_answer_and_fixes_the_row(env, monkeypatch):
     env.answer = {"s3": 0.9}
     route(BASE)

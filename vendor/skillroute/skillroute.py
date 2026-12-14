@@ -955,12 +955,17 @@ def audit_note(project: str, agree: bool, now: float) -> None:
         _save_pstats(c, project, st)
 
 
+def _convincing(skills) -> list[str]:
+    """Names of picks strong enough to learn or compare (the one rule _learn and the audit share)."""
+    return [s["name"] for s in skills or [] if float(s.get("prob", 1.0)) >= CASCADE_ACCEPT]
+
+
 def _learn(project: str | None, turn: str, result: dict) -> None:
     """Record a settled Jev answer: bump its skills, remember the turn for fuzzy reuse."""
     if not project or result.get("degraded") or result.get("status") != "ok" or result.get("source") != "jev":
         return
     picked = result.get("skills") or []
-    names = [s["name"] for s in picked if float(s.get("prob", 1.0)) >= CASCADE_ACCEPT]
+    names = _convincing(picked)
     if picked and not names:
         return          # weak picks are returned but never pinned or reused for free
     now = _now()
@@ -1350,7 +1355,7 @@ def route(turn: str, skills: list[dict], top_k: int = 3, use_jev: bool = True,
             return payload
         out = payload
         if audit_row is not None:
-            fresh, old = {s["name"] for s in payload.get("skills") or []}, set(audit_row["names"])
+            fresh, old = set(_convincing(payload.get("skills"))), set(audit_row["names"])
             # Layout noise reshuffles the tail, so agreement means the answers mostly overlap.
             agree = len(fresh & old) / max(len(fresh | old), 1) >= AUDIT_MIN_OVERLAP if fresh | old else True
             audit_note(project, agree, _now())
