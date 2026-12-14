@@ -11,6 +11,7 @@ Runs as a fast pre-turn hook across Claude Code, Codex, Antigravity, Pi, and Her
 from __future__ import annotations
 
 import argparse
+import calendar
 import hashlib
 import json
 import os
@@ -408,6 +409,84 @@ def cache_stats() -> dict[str, Any]:
         conn.close()
 
 
+# ── Shared monthly Jev budget (same ledger and rules as vendor/skillroute) ───
+# Every hook is a fresh process, so the per-process max_usd above cannot cap spend. This ledger
+# (JEV_BUDGET_PATH, default ~/.agents/cache/jev-budget.sqlite3) is shared with skillroute: a hard
+# cap of JEV_MONTHLY_USD (default $3.00) minus a small reserve, plus daily pacing so the cap is
+# never reached early. An unreadable ledger fails closed (no Jev call; the rules still run).
+
+JEV_MONTHLY_USD = 3.0
+JEV_BUDGET_RESERVE = 0.01
+JEV_EST_REQUEST_USD = 0.0003
+_BUDGET_SCHEMA = ("CREATE TABLE IF NOT EXISTS spend (day TEXT NOT NULL, source TEXT NOT NULL, "
+                  "usd REAL NOT NULL DEFAULT 0, requests INTEGER NOT NULL DEFAULT 0, "
+                  "PRIMARY KEY (day, source))")
+
+
+def budget_path() -> Path:
+    env = os.environ.get("JEV_BUDGET_PATH")
+    if env:
+        return Path(env).expanduser()
+    shim_env = os.environ.get("WSL_T3_SHIM_CACHE_PATH")
+    if shim_env:
+        return Path(shim_env).expanduser().with_name("jev-budget.sqlite3")
+    return Path.home() / ".agents" / "cache" / "jev-budget.sqlite3"
+
+
+def budget_record(usd: float, now: float | None = None) -> None:
+    now = time.time() if now is None else now
+    try:
+        p = budget_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(p), timeout=1.0)
+        try:
+            conn.execute("PRAGMA busy_timeout = 1000")
+            conn.execute(_BUDGET_SCHEMA)
+            conn.execute("INSERT INTO spend (day, source, usd, requests) VALUES (?, 'prompt-shim', ?, 1) "
+                         "ON CONFLICT(day, source) DO UPDATE SET usd = usd + excluded.usd, requests = requests + 1",
+                         (time.strftime("%Y-%m-%d", time.localtime(now)), max(float(usd), 0.0)))
+            conn.commit()
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError):
+        pass
+
+
+def budget_ok(now: float | None = None) -> tuple[bool, str]:
+    """(True, "") when a Jev request may be sent. Pacing: today's spend stays under remaining / days left."""
+    now = time.time() if now is None else now
+    try:
+        cap = _env_float("JEV_MONTHLY_USD", JEV_MONTHLY_USD)
+        local = time.localtime(now)
+        day = time.strftime("%Y-%m-%d", local)
+        spent = today = 0.0
+        p = budget_path()
+        if p.exists():
+            conn = sqlite3.connect(str(p), timeout=1.0)
+            try:
+                conn.execute("PRAGMA busy_timeout = 1000")
+                try:
+                    rows = conn.execute("SELECT day, usd FROM spend WHERE day LIKE ?", (day[:7] + "-%",)).fetchall()
+                except sqlite3.OperationalError:
+                    rows = []
+            finally:
+                conn.close()
+            for d, usd in rows:
+                spent += usd
+                if d == day:
+                    today += usd
+        usable = max(cap - JEV_BUDGET_RESERVE, 0.0)
+        if spent >= usable:
+            return False, "monthly_budget"
+        if os.environ.get("JEV_PACING", "1").strip() != "0":
+            days_left = max(calendar.monthrange(local.tm_year, local.tm_mon)[1] - local.tm_mday + 1, 1)
+            if today >= max(usable - (spent - today), 0.0) / days_left:
+                return False, "daily_budget_pace"
+        return True, ""
+    except (sqlite3.Error, OSError, ValueError):
+        return False, "budget_ledger_unreadable"
+
+
 def _jev_request(prompt: str, intents: dict[str, dict[str, Any]], timeout_sec: float, api_key: str) -> tuple[dict[str, float], float]:
     """Single batched Jev `noul` request classifying all enabled intents at once."""
     endpoint = os.environ.get("JEV_ENDPOINT", DEFAULT_JEV_ENDPOINT)
@@ -502,9 +581,15 @@ def classify_jev(
     if not api_key:
         return {"intents": [], "probs": {}, "cache": "miss", "degraded": True, "called": False, "reason": "no_api_key"}
 
+    allowed, why = budget_ok()
+    if not allowed:
+        return {"intents": [], "probs": {}, "cache": "miss", "degraded": True, "called": False, "reason": why}
+
     try:
         probs, cost = _jev_request(prompt, enabled_intents, timeout_ms / 1000.0, api_key)
     except Exception as exc:  # fail-open: never block a user prompt
+        if isinstance(exc, (TimeoutError, OSError)) and not isinstance(exc, urllib.error.HTTPError):
+            budget_record(JEV_EST_REQUEST_USD)   # a timed-out request was probably still billed
         return {
             "intents": [],
             "probs": {},
@@ -516,6 +601,7 @@ def classify_jev(
 
     with _COST_LOCK:
         _PROCESS_COST["usd"] += cost
+    budget_record(cost if cost > 0 else JEV_EST_REQUEST_USD)
 
     if not no_cache and probs:
         _l2_put(ckey, probs, ttl_sec)

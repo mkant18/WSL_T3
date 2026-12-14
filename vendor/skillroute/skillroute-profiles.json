@@ -1,0 +1,86 @@
+{
+  "profiles": [
+    {
+      "name": "uboat-americanized",
+      "match": [
+        "uboat-americanized"
+      ],
+      "top_k": 4,
+      "rules": [
+        {
+          "id": "look-and-feel",
+          "when": [
+            "hud",
+            "ui",
+            "ux",
+            "visual",
+            "aesthetic",
+            "style",
+            "design",
+            "redesign",
+            "polish",
+            "taste",
+            "impeccable",
+            "mockup",
+            "layout",
+            "typography",
+            "font",
+            "color",
+            "colour",
+            "palette",
+            "theme",
+            "animat",
+            "motion",
+            "icon",
+            "panel",
+            "screen",
+            "interface",
+            "brutalist",
+            "slop",
+            "critique",
+            "bolder",
+            "quieter",
+            "sonar display",
+            "look and feel",
+            "look & feel"
+          ],
+          "skills": [
+            "impeccable",
+            "design-taste-frontend",
+            "industrial-brutalist-ui",
+            "high-end-visual-design"
+          ]
+        },
+        {
+          "id": "game-design-dev",
+          "when": [
+            "game",
+            "gameplay",
+            "mechanic",
+            "balance",
+            "progression",
+            "submarine",
+            "crew",
+            "sonar",
+            "torpedo",
+            "mission",
+            "faction",
+            "unity",
+            "enemy",
+            "difficulty",
+            "juice",
+            "playtest",
+            "core loop",
+            "game loop"
+          ],
+          "skills": [
+            "game-developer",
+            "craft-game-floors",
+            "unity",
+            "principle-experience-first"
+          ]
+        }
+      ]
+    }
+  ]
+}

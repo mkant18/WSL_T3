@@ -333,6 +333,10 @@ def tool_route(args: dict) -> dict:
     if result.get("needs_skill_prob") is not None:
         payload["needs_skill_prob"] = result["needs_skill_prob"]
 
+    engine.feedback_log("route", project=engine.project_key(engine.cache_scope(scope)),
+                        turn=task, skills=[s["name"] for s in payload["skills"]],
+                        source=payload["source"], cache=payload["cache"],
+                        degraded=payload["degraded"])
     if want_load and payload["skills"]:
         # body/refs stay the top skill's (back-compat); bodies carries every selected one.
         bodies = []
@@ -344,6 +348,8 @@ def tool_route(args: dict) -> dict:
                 payload["error"] = clip(f"could not read {skill.get('name')}: {exc}")
                 payload["degraded"] = True
                 break
+        for b in bodies:
+            engine.feedback_log("load", name=b["name"], via="route")
         if bodies and not payload.get("degraded"):
             payload["body"], payload["refs"] = bodies[0]["body"], bodies[0]["refs"]
             payload["bodies"] = bodies
@@ -365,6 +371,7 @@ def tool_load(args: dict) -> dict:
         return {"name": row.get("name"), "path": path, "body": "", "refs": [],
                 "source": "local-bm25", "degraded": True,
                 "error": clip(f"could not read {path}: {exc}")}
+    engine.feedback_log("load", name=row.get("name"), via="skill_load")
     refs: list[str] = []
     if include_refs:
         try:
@@ -456,6 +463,10 @@ def tool_doctor(args: dict) -> dict:  # noqa: ARG001 - schema takes no arguments
         "known_excluded": known_rows,
         "known_excluded_resolvable": bool(known_rows) and all(k["resolvable"] for k in known_rows),
         **_cache_report(),
+        "profiles": engine.profile_check(rows),
+        "adaptive": engine.adaptive_stats(),
+        "budget": engine.budget_report(),
+        "feedback": engine.feedback_report(),
     }
 
 

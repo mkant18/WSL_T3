@@ -26,3 +26,15 @@ def _no_shim_log(monkeypatch):
 def _all_hints(monkeypatch):
     """Shim tests use synthetic hint names; real runs drop hints for skills that are not installed."""
     monkeypatch.setenv("WSL_T3_SHIM_ALL_HINTS", "1")
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_jev_budget(tmp_path, monkeypatch):
+    """Never let a test read or write the real ~/.agents/cache/jev-budget ledger."""
+    monkeypatch.setenv("JEV_BUDGET_PATH", str(tmp_path / "jev-budget-test.sqlite3"))
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_feedback_log(tmp_path, monkeypatch):
+    """Never let a test append to the real ~/.agents/cache/skillroute-feedback.jsonl."""
+    monkeypatch.setenv("SKILLROUTE_FEEDBACK_PATH", str(tmp_path / "feedback-test.jsonl"))

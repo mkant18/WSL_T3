@@ -77,7 +77,9 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
+import functools
 import hashlib
 import json
 import math
@@ -90,7 +92,7 @@ import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HOME = Path.home()
@@ -104,7 +106,11 @@ MODEL = os.environ.get("JEV_MODEL", "~typesafe/jev-latest")
 #   OpenCode Zen     JEV_ENDPOINT=https://opencode.ai/zen/v1/systemone  JEV_MODEL=jev-1.13-free
 BATCH = 120
 WORKERS = 8
-FINALISTS = 5
+# Stage 2 judges this many stage-1 leaders. Stage 1 is a per-batch softmax whose scores depend on
+# which skills share a batch, so its top 5 miss the right answer often; measured on 12 real turns
+# (F1 vs a wide consensus): 5 finalists 0.65, 8 -> 0.75, 12 -> 0.75. Stage 2 is ~5% of spend, so
+# 8 costs about +$0.00004 per call.
+FINALISTS = 8
 SHORTLIST_FLOOR = 0.02
 # The decision gate is the stage-1 prior, not a separate yes/no question: a skill that
 # cannot beat its own batch's "none" option is not the answer, and a standalone
@@ -200,6 +206,9 @@ def api_key() -> str:
 def ask(state: dict, questions: dict, timeout: float = TIMEOUT) -> dict:
     """POST one decision request. Returns {"answers": {...}} or raises RuntimeError."""
     body = {"model": MODEL, "state": state, "questions": questions}
+    allowed, why = budget_ok(hard_only=True)
+    if not allowed:
+        raise RuntimeError(f"budget: {why}")
     req = urllib.request.Request(
         ENDPOINT,
         data=json.dumps(body).encode(),
@@ -219,11 +228,14 @@ def ask(state: dict, questions: dict, timeout: float = TIMEOUT) -> dict:
         raise RuntimeError(f"HTTP {exc.code}: {detail[:300]}") from None
     except Exception as exc:  # noqa: BLE001 - network, TLS, timeout all mean the same thing
         if _is_timeout(exc):
+            budget_record(EST_REQUEST_USD)      # a timed-out request was probably still billed
             raise JevTimeout(f"{exc.__class__.__name__}: {exc}") from None
         raise RuntimeError(f"{exc.__class__.__name__}: {exc}") from None
     usage = payload.get("usage") or {}
+    reported = float((usage.get("cost_details") or {}).get("upstream_inference_cost") or 0.0)
     with _LOCK:
-        _COST["usd"] += float((usage.get("cost_details") or {}).get("upstream_inference_cost") or 0.0)
+        _COST["usd"] += reported
+    budget_record(reported if reported > 0 else EST_REQUEST_USD)
     answers = payload.get("answers")
     if not isinstance(answers, dict):
         raise RuntimeError(f"unexpected reply: {json.dumps(payload)[:200]}")
@@ -487,12 +499,489 @@ def cache_clear() -> dict:
                 with conn:
                     removed = int(conn.execute("SELECT COUNT(*) FROM entries").fetchone()[0])
                     conn.execute("DELETE FROM entries")
+                    conn.executescript(_AD_SCHEMA)
+                    for table in ("affinity", "turns", "pstats"):
+                        conn.execute(f"DELETE FROM {table}")
             finally:
                 conn.close()
     except (sqlite3.Error, OSError, ValueError, TypeError) as exc:
         _cache_debug(f"[l2 clear skipped: {exc.__class__.__name__}: {exc}]")
         removed = 0
     return {"path": str(path), "removed": removed}
+
+
+# ── project profiles: deterministic, free routing ────────────────────────────
+# A profile pins skills to keyword rules for one project. When the turn matches a
+# rule, route() answers from the profile (source "profile", 0 requests, $0) and never
+# calls Jev. No match -> the normal gate/cache/Jev pipeline. Keywords match
+# case-insensitively at a word start (prefix), so "polish" hits "polished" but "hud"
+# does not hit "shudder".
+
+def profiles_path() -> Path:
+    override = os.environ.get("SKILLROUTE_PROFILES", "").strip()
+    return Path(override) if override else HOME / ".agents" / "skillroute-profiles.json"
+
+
+_PROFILES: dict = {"key": None, "profiles": []}
+
+
+def _compile_rule(rule: dict) -> dict | None:
+    words = [str(w).strip() for w in rule.get("when") or [] if str(w).strip()]
+    skills = [str(s) for s in rule.get("skills") or [] if str(s).strip()]
+    if not words or not skills:
+        return None
+    pattern = re.compile(r"(?<![a-z0-9])(?:" + "|".join(re.escape(w.lower()) for w in words) + ")")
+    return {"id": str(rule.get("id") or ",".join(words[:2])), "re": pattern, "skills": skills}
+
+
+def load_profiles() -> list[dict]:
+    """Parsed profiles, reloaded when the file changes. A missing, unreadable or
+    malformed file is "no profiles" (never an error): routing falls through to Jev."""
+    path = profiles_path()
+    try:
+        st = path.stat()
+        key = (str(path), st.st_mtime_ns, st.st_size)
+    except OSError:
+        _PROFILES.update(key=None, profiles=[])
+        return []
+    if _PROFILES["key"] == key:
+        return _PROFILES["profiles"]
+    parsed: list[dict] = []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for raw in data.get("profiles") or []:
+            rules = [r for r in (_compile_rule(x) for x in raw.get("rules") or []) if r]
+            needles = [str(m).lower() for m in raw.get("match") or [] if str(m).strip()]
+            if rules and needles:
+                parsed.append({"name": str(raw.get("name") or needles[0]), "match": needles,
+                               "top_k": int(raw.get("top_k") or 4), "rules": rules})
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        _cache_debug(f"[profiles skipped: {exc.__class__.__name__}: {exc}]")
+        parsed = []
+    _PROFILES.update(key=key, profiles=parsed)
+    return parsed
+
+
+def profile_route(turn: str, skills: list[dict], scope: str, top_k: int) -> dict | None:
+    """Answer from a project profile, or None to fall through. The project is
+    recognised by its name appearing in the resolved scope or the working directory."""
+    profiles = load_profiles()
+    if not profiles:
+        return None
+    where = f"{scope}\n{os.getcwd()}".lower()
+    text = turn[:MAX_TASK_CHARS].lower()
+    by_name = {s["name"]: s for s in skills}
+    for profile in profiles:
+        if not any(m in where for m in profile["match"]):
+            continue
+        picked: list[dict] = []
+        hit_rules: list[str] = []
+        for rule in profile["rules"]:
+            if not rule["re"].search(text):
+                continue
+            hit_rules.append(rule["id"])
+            for name in rule["skills"]:
+                row = by_name.get(name)
+                if row and all(p["name"] != name for p in picked):
+                    picked.append({"name": name, "prob": 1.0, "path": row["path"],
+                                   "description": row["description"]})
+        if picked:
+            cap = min(max(top_k, 1), profile["top_k"]) if top_k != 3 else profile["top_k"]
+            return {"status": "ok", "source": "profile", "needs_skill": True,
+                    "skills": picked[:cap], "requests": 0, "cost_usd": 0.0,
+                    "cache": "profile",
+                    "reason": f"profile {profile['name']}: {', '.join(hit_rules)}"}
+    return None
+
+
+def profile_check(skills: list[dict]) -> dict:
+    """For doctor/CLI: profile count and any pinned skill name the index cannot resolve."""
+    known = {s["name"] for s in skills}
+    profiles = load_profiles()
+    unresolved = {p["name"]: sorted({n for r in p["rules"] for n in r["skills"] if n not in known})
+                  for p in profiles}
+    return {"path": str(profiles_path()), "profiles": len(profiles),
+            "unresolved": {k: v for k, v in unresolved.items() if v}}
+
+
+# ── monthly budget: one hard cap shared by every Jev caller ─────────────────
+# A persistent ledger (JEV_BUDGET_PATH, default ~/.agents/cache/jev-budget.sqlite3, shared with
+# the prompt shim) records every Jev request's cost per day. Two guards read it:
+#   hard cap  total this month >= JEV_MONTHLY_USD - reserve  -> ask() refuses, nothing is sent
+#   pacing    today's spend >= (remaining budget / days left) -> route() serves free tiers only
+# Pacing means the cap is never reached early: unspent days roll forward. JEV_PACING=0 turns
+# pacing off (the hard cap stays). An unreadable ledger fails CLOSED. A request with no reported
+# cost, or one that timed out, is booked at EST_REQUEST_USD so it can never count as free.
+
+MONTHLY_USD = 3.0
+BUDGET_RESERVE = 0.01       # stop this far under the cap: concurrent callers can overshoot by a request
+EST_REQUEST_USD = 0.0003
+FUZZY_SAVER_POS = 0.55      # while saving budget, near-misses are reused rather than sent to Jev
+FUZZY_SAVER_NEG = 0.80
+
+_BUDGET_SCHEMA = ("CREATE TABLE IF NOT EXISTS spend (day TEXT NOT NULL, source TEXT NOT NULL, "
+                  "usd REAL NOT NULL DEFAULT 0, requests INTEGER NOT NULL DEFAULT 0, "
+                  "PRIMARY KEY (day, source))")
+
+
+def budget_cap() -> float:
+    return _env_float("JEV_MONTHLY_USD", MONTHLY_USD)
+
+
+def budget_path() -> Path:
+    env = os.environ.get("JEV_BUDGET_PATH")
+    if env:
+        return Path(env).expanduser()
+    cache_env = os.environ.get("SKILLROUTE_CACHE_PATH")     # hermetic callers stay hermetic
+    if cache_env:
+        return Path(cache_env).expanduser().with_name("jev-budget.sqlite3")
+    return HOME / ".agents" / "cache" / "jev-budget.sqlite3"
+
+
+def _day(now: float) -> str:
+    return datetime.fromtimestamp(now).strftime("%Y-%m-%d")
+
+
+def budget_record(usd: float, now: float | None = None, source: str = "skillroute") -> None:
+    now = _now() if now is None else now
+    try:
+        path = budget_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(path), timeout=2.0)
+        try:
+            conn.execute("PRAGMA busy_timeout=2000")
+            conn.execute(_BUDGET_SCHEMA)
+            conn.execute("INSERT INTO spend (day, source, usd, requests) VALUES (?,?,?,1) "
+                         "ON CONFLICT(day, source) DO UPDATE SET usd=usd+excluded.usd, requests=requests+1",
+                         (_day(now), source, max(float(usd), 0.0)))
+            conn.commit()
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError) as exc:
+        _cache_debug(f"[budget ledger write failed: {exc.__class__.__name__}: {exc}]")
+
+
+def budget_state(now: float | None = None) -> dict:
+    """Spend so far this month and today, and today's pacing allowance. Raises on a bad ledger."""
+    now = _now() if now is None else now
+    day = _day(now)
+    stamp = datetime.fromtimestamp(now)
+    cap = budget_cap()
+    spent = today = 0.0
+    by_source: dict[str, float] = {}
+    path = budget_path()
+    if path.exists():
+        conn = sqlite3.connect(str(path), timeout=2.0)
+        try:
+            conn.execute("PRAGMA busy_timeout=2000")
+            try:
+                rows = conn.execute("SELECT day, source, usd FROM spend WHERE day LIKE ?",
+                                    (day[:7] + "-%",)).fetchall()
+            except sqlite3.OperationalError:      # no spend table yet: nothing spent
+                rows = []
+        finally:
+            conn.close()
+        for d, source, usd in rows:
+            spent += usd
+            by_source[source] = by_source.get(source, 0.0) + usd
+            if d == day:
+                today += usd
+    next_month = stamp.replace(day=28) + timedelta(days=4)
+    days_in_month = (next_month.replace(day=1) - timedelta(days=1)).day
+    days_left = max(days_in_month - stamp.day + 1, 1)
+    usable = max(cap - BUDGET_RESERVE, 0.0)
+    allow_today = max(usable - (spent - today), 0.0) / days_left
+    return {"cap": cap, "spent": round(spent, 6), "today": round(today, 6),
+            "allow_today": round(allow_today, 6), "remaining": round(max(usable - spent, 0.0), 6),
+            "days_left": days_left, "by_source": {k: round(v, 6) for k, v in by_source.items()}}
+
+
+def budget_ok(now: float | None = None, hard_only: bool = False) -> tuple[bool, str]:
+    """(True, "") when a Jev request may be sent, else (False, reason). Unreadable ledger = no."""
+    try:
+        st = budget_state(now)
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        return False, f"budget ledger unreadable ({exc.__class__.__name__}); Jev disabled to protect the cap"
+    if st["remaining"] <= 0:
+        return False, f"monthly budget ${st['cap']:.2f} reached (${st['spent']:.4f} spent)"
+    if (not hard_only and os.environ.get("JEV_PACING", "1").strip() != "0"
+            and st["today"] >= st["allow_today"]):
+        return False, (f"daily budget pace reached (${st['today']:.4f} of ${st['allow_today']:.4f} "
+                       f"today; ${st['spent']:.4f}/${st['cap']:.2f} this month)")
+    return True, ""
+
+
+# ── adaptive routing: learned hot set, cascade, fuzzy reuse, shadow audit ────
+# Per project (not per worktree), learned from Jev's own settled answers:
+#   hot set   a skill Jev selected >= PIN_USES times is pinned; idle > EVICT_DAYS evicts it
+#   cascade   ask Jev over the hot set only (1 batch) before the full catalog; a miss
+#             escalates, and a low hit rate switches the cascade off (probing now and then)
+#   fuzzy     a turn near-identical to a past Jev-answered turn reuses that answer, free
+#   audit     1 in AUDIT_EVERY fuzzy hits is re-checked against full Jev; disagreement
+#             returns the fresh answer, and a low agreement rate switches fuzzy off
+# Only settled, non-degraded Jev answers are ever learned. SKILLROUTE_ADAPTIVE=0 turns it
+# all off; --no-cache and --eval bypass it. State lives in the answer cache's SQLite file.
+
+HOT_MAX = 20
+CASCADE_WARMUP = 5          # always try the cascade for a project's first N attempts
+CASCADE_MIN_RATE = 0.6      # below this decayed hit rate the cascade costs more than it saves
+CASCADE_PROBE_EVERY = 10    # while off, retry on every Nth turn
+CASCADE_DECAY = 0.9
+FUZZY_POS = 0.75            # cosine needed to reuse a "use these skills" answer
+FUZZY_NEG = 0.90            # a "no skill needed" answer is riskier to reuse
+FUZZY_MIN_TOKENS = 4
+FUZZY_ROWS = 300
+AUDIT_EVERY = 10
+AUDIT_WINDOW = 20
+AUDIT_MIN_SAMPLES = 5
+AUDIT_MIN_AGREE = 0.90
+FUZZY_COOLDOWN = 86400.0
+
+_STOP = frozenset("""the and for with that this from into you your are can not but please just also then
+they them was were has have had its our out all any too let get use make want need like what when how why""".split())
+
+_AD_SCHEMA = """
+CREATE TABLE IF NOT EXISTS affinity (
+  project TEXT NOT NULL, skill TEXT NOT NULL, uses INTEGER NOT NULL, last REAL NOT NULL,
+  PRIMARY KEY (project, skill));
+CREATE TABLE IF NOT EXISTS turns (
+  project TEXT NOT NULL, key TEXT NOT NULL, tokens TEXT NOT NULL, skills TEXT NOT NULL, last REAL NOT NULL,
+  PRIMARY KEY (project, key));
+CREATE TABLE IF NOT EXISTS pstats (
+  project TEXT PRIMARY KEY, c_n INTEGER NOT NULL DEFAULT 0, c_att REAL NOT NULL DEFAULT 0,
+  c_hit REAL NOT NULL DEFAULT 0, skips INTEGER NOT NULL DEFAULT 0,
+  audits TEXT NOT NULL DEFAULT '[]', fuzzy_off REAL NOT NULL DEFAULT 0);
+"""
+
+
+def _now() -> float:
+    return time.time()
+
+
+def adaptive_enabled() -> bool:
+    return os.environ.get("SKILLROUTE_ADAPTIVE", "1").strip() != "0"
+
+
+def _pin_uses() -> int:
+    return max(1, int(_env_float("SKILLROUTE_PIN_USES", 2)))
+
+
+def _evict_after() -> float:
+    return _env_float("SKILLROUTE_EVICT_DAYS", 7.0) * 86400.0
+
+
+def project_key(scope: str) -> str:
+    """Project identity for a scope path: worktrees collapse onto their project."""
+    parts = [p for p in re.split(r"[\\/]+", (scope or "").strip()) if p]
+    if "worktrees" in parts:
+        i = len(parts) - 1 - parts[::-1].index("worktrees")
+        if i + 1 < len(parts):
+            return parts[i + 1].lower()
+    return (parts[-1] if parts else "global").lower()
+
+
+def _adaptive(default):
+    """Adaptive state is an optimisation: any storage failure is a miss, never an error."""
+    def deco(fn):
+        @functools.wraps(fn)
+        def inner(*args, **kwargs):
+            try:
+                return fn(*args, **kwargs)
+            except (sqlite3.Error, OSError, ValueError, TypeError) as exc:
+                _cache_debug(f"[adaptive skipped: {exc.__class__.__name__}: {exc}]")
+                return default
+        return inner
+    return deco
+
+
+@contextlib.contextmanager
+def _ad(write: bool):
+    conn = _l2_open(_now(), write, force=True)
+    try:
+        if conn is not None and write:
+            conn.executescript(_AD_SCHEMA)
+        yield conn
+        if conn is not None and write:
+            conn.commit()
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+@_adaptive([])
+def hot_names(project: str, now: float | None = None) -> list[str]:
+    now = _now() if now is None else now
+    with _ad(False) as c:
+        if c is None:
+            return []
+        rows = c.execute("SELECT skill FROM affinity WHERE project=? AND uses>=? AND last>=? "
+                         "ORDER BY last DESC, uses DESC LIMIT ?",
+                         (project, _pin_uses(), now - _evict_after(), HOT_MAX)).fetchall()
+    return [r[0] for r in rows]
+
+
+@_adaptive(None)
+def record_use(project: str, names: list[str], now: float) -> None:
+    """A Jev-confirmed selection. Idle rows are swept first, so an evicted skill's count restarts."""
+    with _ad(True) as c:
+        c.execute("DELETE FROM affinity WHERE project=? AND last<?", (project, now - _evict_after()))
+        for name in names:
+            c.execute("INSERT INTO affinity (project, skill, uses, last) VALUES (?,?,1,?) "
+                      "ON CONFLICT(project, skill) DO UPDATE SET uses=uses+1, last=excluded.last",
+                      (project, name, now))
+
+
+@_adaptive(None)
+def touch_use(project: str, names: list[str], now: float) -> None:
+    """A free answer used these skills: keep them warm without counting it as evidence."""
+    with _ad(True) as c:
+        for name in names:
+            c.execute("UPDATE affinity SET last=? WHERE project=? AND skill=? AND last>=?",
+                      (now, project, name, now - _evict_after()))
+
+
+def _fuzzy_tokens(text: str) -> frozenset:
+    return frozenset(w for w in _tokens((text or "")[:MAX_TASK_CHARS]) if len(w) > 2 and w not in _STOP)
+
+
+def _cos(a: frozenset, b: frozenset) -> float:
+    return len(a & b) / math.sqrt(len(a) * len(b)) if a and b else 0.0
+
+
+def _pstats(c, project: str) -> dict:
+    row = c.execute("SELECT c_n,c_att,c_hit,skips,audits,fuzzy_off FROM pstats WHERE project=?",
+                    (project,)).fetchone()
+    keys = ("n", "att", "hit", "skips", "audits", "off")
+    state = dict(zip(keys, row)) if row else {"n": 0, "att": 0.0, "hit": 0.0, "skips": 0, "audits": "[]", "off": 0.0}
+    state["audits"] = json.loads(state["audits"] or "[]")
+    return state
+
+
+def _save_pstats(c, project: str, st: dict) -> None:
+    c.execute("INSERT OR REPLACE INTO pstats (project,c_n,c_att,c_hit,skips,audits,fuzzy_off) VALUES (?,?,?,?,?,?,?)",
+              (project, st["n"], st["att"], st["hit"], st["skips"], json.dumps(st["audits"]), st["off"]))
+
+
+@_adaptive(None)
+def fuzzy_lookup(project: str, turn: str, now: float, relaxed: bool = False) -> dict | None:
+    tokens = _fuzzy_tokens(turn)
+    if len(tokens) < FUZZY_MIN_TOKENS:
+        return None
+    with _ad(False) as c:
+        if c is None:
+            return None
+        if _pstats(c, project)["off"] > now:
+            return None
+        rows = c.execute("SELECT key, tokens, skills FROM turns WHERE project=? AND last>=?",
+                         (project, now - _evict_after())).fetchall()
+    best = None
+    for key, toks, skills_json in rows:
+        sim = _cos(tokens, frozenset(toks.split()))
+        if best is None or sim > best["sim"]:
+            best = {"key": key, "sim": sim, "names": json.loads(skills_json)}
+    pos, neg = (FUZZY_SAVER_POS, FUZZY_SAVER_NEG) if relaxed else (FUZZY_POS, FUZZY_NEG)
+    if best and best["sim"] >= (pos if best["names"] else neg):
+        return best
+    return None
+
+
+@_adaptive(None)
+def fuzzy_store(project: str, turn: str, names: list[str], now: float) -> None:
+    tokens = _fuzzy_tokens(turn)
+    if len(tokens) < FUZZY_MIN_TOKENS:
+        return
+    with _ad(True) as c:
+        c.execute("INSERT OR REPLACE INTO turns (project,key,tokens,skills,last) VALUES (?,?,?,?,?)",
+                  (project, cache_key(turn), " ".join(sorted(tokens)), json.dumps(names), now))
+        c.execute("DELETE FROM turns WHERE project=? AND (last<? OR key NOT IN "
+                  "(SELECT key FROM turns WHERE project=? ORDER BY last DESC LIMIT ?))",
+                  (project, now - _evict_after(), project, FUZZY_ROWS))
+
+
+@_adaptive(None)
+def fuzzy_touch_or_drop(project: str, key: str, now: float, drop: bool) -> None:
+    with _ad(True) as c:
+        if drop:
+            c.execute("DELETE FROM turns WHERE project=? AND key=?", (project, key))
+        else:
+            c.execute("UPDATE turns SET last=? WHERE project=? AND key=?", (now, project, key))
+
+
+@_adaptive(True)
+def cascade_allowed(project: str) -> bool:
+    with _ad(True) as c:
+        st = _pstats(c, project)
+        if st["n"] < CASCADE_WARMUP or (st["att"] and st["hit"] / st["att"] >= CASCADE_MIN_RATE):
+            return True
+        st["skips"] += 1
+        _save_pstats(c, project, st)
+        return st["skips"] % CASCADE_PROBE_EVERY == 0
+
+
+@_adaptive(None)
+def cascade_record(project: str, hit: bool) -> None:
+    with _ad(True) as c:
+        st = _pstats(c, project)
+        st["n"] += 1
+        st["att"] = st["att"] * CASCADE_DECAY + 1.0
+        st["hit"] = st["hit"] * CASCADE_DECAY + (1.0 if hit else 0.0)
+        _save_pstats(c, project, st)
+
+
+@_adaptive(None)
+def audit_note(project: str, agree: bool, now: float) -> None:
+    with _ad(True) as c:
+        st = _pstats(c, project)
+        st["audits"] = (st["audits"] + [1 if agree else 0])[-AUDIT_WINDOW:]
+        if len(st["audits"]) >= AUDIT_MIN_SAMPLES and sum(st["audits"]) / len(st["audits"]) < AUDIT_MIN_AGREE:
+            st["off"], st["audits"] = now + FUZZY_COOLDOWN, []
+        _save_pstats(c, project, st)
+
+
+def _learn(project: str | None, turn: str, result: dict) -> None:
+    """Record a settled Jev answer: bump its skills, remember the turn for fuzzy reuse."""
+    if not project or result.get("degraded") or result.get("status") != "ok" or result.get("source") != "jev":
+        return
+    names = [s["name"] for s in result.get("skills") or []]
+    now = _now()
+    record_use(project, names, now)
+    fuzzy_store(project, turn, names, now)
+
+
+@_adaptive({"path": "", "projects": {}})
+def adaptive_stats() -> dict:
+    now = _now()
+    out: dict = {}
+    with _ad(False) as c:
+        if c is None:
+            return {"path": str(cache_path()), "projects": {}}
+        try:
+            projects = {r[0] for t in ("affinity", "turns", "pstats") for r in c.execute(f"SELECT project FROM {t}")}
+        except sqlite3.OperationalError:     # nothing learned yet: the tables appear on first write
+            return {"path": str(cache_path()), "pin_uses": _pin_uses(),
+                    "evict_days": _evict_after() / 86400.0, "projects": {}}
+        for p in sorted(projects):
+            st = _pstats(c, p)
+            out[p] = {
+                "hot": hot_names(p, now),
+                "tracked": c.execute("SELECT COUNT(*) FROM affinity WHERE project=? AND last>=?",
+                                     (p, now - _evict_after())).fetchone()[0],
+                "fuzzy_rows": c.execute("SELECT COUNT(*) FROM turns WHERE project=?", (p,)).fetchone()[0],
+                "cascade_rate": round(st["hit"] / st["att"], 2) if st["att"] else None,
+                "audit_agree": round(sum(st["audits"]) / len(st["audits"]), 2) if st["audits"] else None,
+                "fuzzy_off": st["off"] > now,
+            }
+    return {"path": str(cache_path()), "pin_uses": _pin_uses(), "evict_days": _evict_after() / 86400.0,
+            "projects": out}
+
+
+def budget_report() -> dict:
+    try:
+        st = budget_state()
+        ok, why = budget_ok()
+        return dict(st, path=str(budget_path()), jev_allowed=ok, blocked_reason=why or None)
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        return {"path": str(budget_path()), "error": f"{exc.__class__.__name__}: {exc}", "jev_allowed": False}
 
 
 # ── local gate ───────────────────────────────────────────────────────────────
@@ -590,6 +1079,84 @@ def bm25(turn: str, skills: list[dict], top_k: int = 3) -> list[dict]:
     return scored[:top_k]
 
 
+# ── explicit-only skills ─────────────────────────────────────────────────────
+# A skill marked explicit_only is meant to be invoked by name. Sending it through stage 1 costs
+# ~12% of every call and adds distractors, so it only competes when the turn names it
+# (`/architect`, or "fable-orchestrator" as a whole word). Short, common names need the slash.
+# SKILLROUTE_INCLUDE_EXPLICIT=1 restores the old behaviour.
+
+def _named(turn: str, name: str) -> bool:
+    slash = "/?" if (len(name) >= 6 or "-" in name or " " in name) else "/"
+    return re.search(r"(?<![\w-])" + slash + re.escape(name) + r"(?![\w-])", turn or "", re.I) is not None
+
+
+def routable(turn: str, skills: list[dict]) -> list[dict]:
+    if os.environ.get("SKILLROUTE_INCLUDE_EXPLICIT", "").strip().lower() in ("1", "true", "yes"):
+        return skills
+    return [s for s in skills if not s.get("explicit_only") or _named(turn, s["name"])]
+
+
+# ── feedback log: did the routed skill get loaded? ──────────────────────────
+# Jev can only be compared with itself today. This records each routed answer and each skill
+# load, so `feedback_report` can say how often a routed skill was actually used. Local file,
+# turn text clipped, never raises, SKILLROUTE_FEEDBACK=0 turns it off.
+FEEDBACK_MAX_BYTES = 2_000_000
+FEEDBACK_TURN_CHARS = 160
+
+
+def feedback_path() -> Path:
+    override = os.environ.get("SKILLROUTE_FEEDBACK_PATH", "").strip()
+    return Path(override) if override else HOME / ".agents" / "cache" / "skillroute-feedback.jsonl"
+
+
+def feedback_log(event: str, now: float | None = None, **fields) -> None:
+    if os.environ.get("SKILLROUTE_FEEDBACK", "1").strip().lower() in ("0", "false", "no"):
+        return
+    try:
+        path = feedback_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists() and path.stat().st_size > FEEDBACK_MAX_BYTES:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            path.write_text("\n".join(lines[len(lines) // 2:]) + "\n", encoding="utf-8")
+        if isinstance(fields.get("turn"), str):
+            fields["turn"] = " ".join(fields["turn"].split())[:FEEDBACK_TURN_CHARS]
+        row = {"ts": round(time.time() if now is None else now, 3), "event": event, **fields}
+        with path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except Exception:  # noqa: BLE001 - telemetry must never break routing
+        return
+
+
+def feedback_report(window_s: float = 900.0) -> dict:
+    """Of the routes that picked skills, how many were followed by a load of a picked skill."""
+    try:
+        raw = feedback_path().read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return {"path": str(feedback_path()), "routes_with_skills": 0, "followed": 0,
+                "follow_rate": None, "loads": 0, "skills": {}}
+    routes, loads = [], []
+    for line in raw:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        (routes if row.get("event") == "route" else loads if row.get("event") == "load" else []).append(row)
+    per: dict[str, dict] = {}
+    picked = [r for r in routes if r.get("skills") and not r.get("degraded")]
+    followed = 0
+    for r in picked:
+        names = set(r["skills"])
+        hit = {l["name"] for l in loads if l.get("name") in names and 0 <= l["ts"] - r["ts"] <= window_s}
+        followed += bool(hit)
+        for n in names:
+            e = per.setdefault(n, {"routed": 0, "loaded": 0})
+            e["routed"] += 1
+            e["loaded"] += n in hit
+    return {"path": str(feedback_path()), "routes_with_skills": len(picked), "followed": followed,
+            "follow_rate": round(followed / len(picked), 3) if picked else None,
+            "loads": len(loads), "skills": per}
+
+
 # ── Jev routing ──────────────────────────────────────────────────────────────
 
 def stage1(turn: str, skills: list[dict], timeout: float) -> tuple[list[tuple[float, dict]], int]:
@@ -680,6 +1247,9 @@ def route(turn: str, skills: list[dict], top_k: int = 3, use_jev: bool = True,
     # against the row cap (see _L2_SCHEMA / _l2_get).
     l1_params = base_params + (index_fp or "", resolved_scope)
     l2_params = base_params + (resolved_scope,)
+    adaptive = bool(use_cache) and want_jev and adaptive_enabled()
+    project = project_key(resolved_scope) if adaptive else None
+    audit_row: dict | None = None      # a fuzzy row this turn re-checks against full Jev
 
     def done(payload: dict) -> dict:
         payload.setdefault("requests", 0)
@@ -694,7 +1264,32 @@ def route(turn: str, skills: list[dict], top_k: int = 3, use_jev: bool = True,
         _l2_put(turn, l2_params, resolved_scope, index_fp, payload)
         return payload
 
+    def settle(payload: dict) -> dict:
+        """Persist a settled Jev answer, learn from it, and resolve a pending audit."""
+        if not use_cache:
+            return payload
+        remember(payload)
+        if not (adaptive and payload.get("source") == "jev" and not payload.get("degraded")):
+            return payload
+        out = payload
+        if audit_row is not None:
+            fresh = sorted(s["name"] for s in payload.get("skills") or [])
+            agree = fresh == sorted(audit_row["names"])
+            audit_note(project, agree, _now())
+            if agree:
+                fuzzy_touch_or_drop(project, audit_row["key"], _now(), drop=False)
+                out = dict(payload, source="fuzzy", cache="fuzzy", audited=True)
+            else:
+                fuzzy_touch_or_drop(project, audit_row["key"], _now(), drop=True)
+                out = dict(payload, cache="audit", audited=True)
+        _learn(project, turn, payload)
+        return out
+
     if use_cache:
+        # Deterministic project profile first: free, and never stale-cached.
+        pinned = profile_route(turn, skills, resolved_scope, top_k)
+        if pinned is not None:
+            return done(pinned)
         hit = _cache_get(turn, l1_params)
         if hit is None:
             hit = _l2_get(turn, l2_params, resolved_scope, index_fp)
@@ -731,6 +1326,36 @@ def route(turn: str, skills: list[dict], top_k: int = 3, use_jev: bool = True,
             remember(result)   # L1 only: _l2_cacheable refuses a BM25 verdict
         return done(result)
 
+    skills = routable(turn, skills)      # explicit-only skills compete only when named
+
+    # Budget first: the caps are shared across processes and sessions (see "monthly budget").
+    budget_allows, budget_why = budget_ok(_now(), hard_only=not use_cache)
+    if adaptive:
+        row = fuzzy_lookup(project, turn, _now(), relaxed=not budget_allows)
+        if row is not None:
+            by_name = {s["name"]: s for s in skills}
+            if all(n in by_name for n in row["names"]):
+                if budget_allows and int(cache_key(turn), 16) % max(int(AUDIT_EVERY), 1) == 0:
+                    audit_row = row            # serve the free answer only if full Jev agrees
+                else:
+                    now = _now()
+                    touch_use(project, row["names"], now)
+                    fuzzy_touch_or_drop(project, row["key"], now, drop=False)
+                    picked = [{"name": n, "prob": round(row["sim"], 4), "path": by_name[n]["path"],
+                               "description": by_name[n]["description"]} for n in row["names"]]
+                    return done({"status": "ok", "source": "fuzzy", "needs_skill": bool(picked),
+                                 "skills": picked, "requests": 0, "cost_usd": 0.0, "cache": "fuzzy",
+                                 "similarity": round(row["sim"], 3),
+                                 "top_match_name": picked[0]["name"] if picked else None,
+                                 "top_match_prob": round(row["sim"], 4) if picked else 0.0,
+                                 "reason": f"near-identical to a past Jev answer in {project}"})
+
+    if not budget_allows:
+        return done({"status": "degraded", "source": "local-bm25", "needs_skill": False,
+                     "skills": [], "requests": 0, "cost_usd": 0.0, "degraded": True,
+                     "budget": True, "reason": budget_why,
+                     "fallback_candidates": [s["name"] for s in bm25(turn, skills, top_k)]})
+
     if _COST["usd"] >= ceiling:
         # Spend ceiling for this process: stop asking Jev and say so. The keyword
         # hits ride along as candidates only — they are not load decisions.
@@ -756,6 +1381,33 @@ def route(turn: str, skills: list[dict], top_k: int = 3, use_jev: bool = True,
                            "error": str(exc)[:300],
                            "fallback_candidates": [s["name"] for s in bm25(turn, skills, top_k)]}))
 
+    if adaptive and audit_row is None:
+        pool = [s for s in skills if s["name"] in set(hot_names(project, _now()))]
+        if pool and cascade_allowed(project):
+            try:
+                c_ranked, _ = stage1(turn[:MAX_TASK_CHARS], pool, budget)
+                c_short = [(p, s) for p, s in c_ranked if p >= SHORTLIST_FLOOR][:FINALISTS]
+                c_chosen: list = []
+                c_judged: dict = {"needs_skill": 0.0, "matches": []}
+                if c_short and c_ranked[0][0] >= prior_floor:
+                    c_left = max(MIN_STAGE2_SECONDS, budget - (time.time() - started))
+                    c_judged = stage2(turn[:MAX_TASK_CHARS], c_short, c_left, need_threshold, match_threshold)
+                    c_chosen = select_helpful(c_judged["matches"], top_k, match_threshold, rel_floor)
+            except Exception as exc:  # noqa: BLE001 - a failed cascade is neither hit nor miss
+                if verbose:
+                    print(f"[cascade skipped: {exc}]", file=sys.stderr)
+            else:
+                cascade_record(project, bool(c_chosen))
+                if c_chosen:
+                    cm = c_judged["matches"]
+                    return settle(done(spent({
+                        "status": "ok", "source": "jev", "needs_skill": True, "cascade": True,
+                        "skills": [{"name": s["name"], "prob": round(p, 4), "path": s["path"],
+                                    "description": s["description"]} for p, s in c_chosen],
+                        "needs_skill_prob": round(c_judged["needs_skill"], 3),
+                        "top_match_prob": round(cm[0][0], 4), "top_match_name": cm[0][1]["name"],
+                        "best_prior": round(c_ranked[0][0], 3)})))
+
     try:
         ranked, _calls = stage1(turn[:MAX_TASK_CHARS], skills, budget)
     except Exception as exc:  # noqa: BLE001 - transport errors and malformed replies
@@ -774,16 +1426,12 @@ def route(turn: str, skills: list[dict], top_k: int = 3, use_jev: bool = True,
                              "best_prior": round(best_prior, 3),
                              "best_prior_name": ranked[0][1]["name"] if ranked else None,
                              "reason": "no skill beat the prior floor"}))
-        if use_cache:
-            remember(result)
-        return result
+        return settle(result)
     if not shortlist:
         result = done(spent({"status": "ok", "source": "jev", "needs_skill": False, "skills": [],
                              "best_prior": round(best_prior, 3),
                              "reason": "nothing above the shortlist floor"}))
-        if use_cache:
-            remember(result)
-        return result
+        return settle(result)
 
     remaining = max(MIN_STAGE2_SECONDS, budget - (time.time() - started))
     try:
@@ -815,10 +1463,7 @@ def route(turn: str, skills: list[dict], top_k: int = 3, use_jev: bool = True,
               "top_match_prob": round(matches[0][0], 4) if matches else 0.0,
               "top_match_name": matches[0][1]["name"] if matches else None,
               "best_prior": round(best_prior, 3)}
-    result = done(spent(result))
-    if use_cache:
-        remember(result)
-    return result
+    return settle(done(spent(result)))
 
 
 # ── suggestion (never loads) ─────────────────────────────────────────────────
