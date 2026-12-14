@@ -68,13 +68,13 @@ def test_passes_gate_is_two_sided():
     assert sr.passes_gate([(0.5, CATALOG[0])]) and not sr.passes_gate([(0.3, CATALOG[0])])   # plain list
 
 
-def test_merge_keeps_best_prior_union_of_picks_and_higher_gate():
+def test_merge_keeps_best_prior_and_union_of_picks():
     a, b = sr.Ranked([(0.6, CATALOG[0]), (0.2, CATALOG[1])]), sr.Ranked([(0.7, CATALOG[1]), (0.1, CATALOG[2])])
     a.picks, a.gate = list(a)[:1], 0.4
     b.picks, b.gate = list(b)[:1], 0.9
     m = sr.merge_stage1(a, b)
     assert [(p, s["name"]) for p, s in m][:2] == [(0.7, "skill-001"), (0.6, "skill-000")]
-    assert {s["name"] for _, s in m.picks} == {"skill-000", "skill-001"} and m.gate == 0.9
+    assert {s["name"] for _, s in m.picks} == {"skill-000", "skill-001"} and abs(m.gate - 0.65) < 1e-9
 
 
 @pytest.fixture
@@ -82,8 +82,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("SKILLROUTE_CACHE_PATH", str(tmp_path / "c.sqlite3"))
     monkeypatch.setenv("SKILLROUTE_PROFILES", str(tmp_path / "none.json"))
     monkeypatch.setenv("SKILLROUTE_ADAPTIVE", "0")
-    monkeypatch.delenv("SKILLROUTE_ENSEMBLE", raising=False)
-    monkeypatch.setattr(sr, "ENSEMBLE", True)
+    monkeypatch.setenv("SKILLROUTE_ENSEMBLE", "1")
     log: list = []
     monkeypatch.setattr(sr, "ask", fake_ask({"skill-010": 5.0, "skill-250": 4.0}, log=log))
     monkeypatch.setattr(sr, "stage2", lambda turn, fin, timeout, need=0.5, match=0.5: {
@@ -103,15 +102,35 @@ def test_second_pass_skipped_when_spend_is_near_the_pace(env, monkeypatch):
     assert len(env) == 4
 
 
-def test_second_pass_off_by_env_and_by_constant(env, monkeypatch):
-    monkeypatch.setenv("SKILLROUTE_ENSEMBLE", "0")
+def test_second_pass_is_off_by_default_and_by_env(env, monkeypatch):
+    monkeypatch.delenv("SKILLROUTE_ENSEMBLE")
     sr.route(TURN, CATALOG, use_cache=False)
     assert len(env) == 4
-    monkeypatch.delenv("SKILLROUTE_ENSEMBLE")
-    monkeypatch.setattr(sr, "ENSEMBLE", False)
+    monkeypatch.setattr(sr, "ENSEMBLE", True)
+    env.clear()
+    sr.route(TURN, CATALOG, use_cache=False)
+    assert len(env) == 8
+    monkeypatch.setenv("SKILLROUTE_ENSEMBLE", "0")
     env.clear()
     sr.route(TURN, CATALOG, use_cache=False)
     assert len(env) == 4
+
+
+def test_failing_second_pass_keeps_the_first(env, monkeypatch):
+    real = sr.stage1
+    def flaky(turn, skills, timeout, layout=0):
+        if layout == 1:
+            raise sr.JevTimeout("slow")
+        return real(turn, skills, timeout, layout)
+    monkeypatch.setattr(sr, "stage1", flaky)
+    r = sr.route(TURN, CATALOG, use_cache=False)
+    assert r["status"] == "ok" and r["needs_skill"]
+
+
+def test_merged_gate_is_the_mean():
+    a, b = sr.Ranked([(0.1, CATALOG[0])]), sr.Ranked([(0.1, CATALOG[1])])
+    a.picks, b.picks, a.gate, b.gate = [], [], 0.5, 0.9
+    assert abs(sr.merge_stage1(a, b).gate - 0.7) < 1e-9
 
 
 def test_stage2_receives_the_union_up_to_the_cap(env, monkeypatch):
@@ -146,3 +165,14 @@ def test_cascade_answer_below_accept_threshold_escalates(tmp_path, monkeypatch):
     calls.clear()
     assert sr.route("yet another unrelated sentence on bilge pump valves", CATALOG, use_cache=True).get("cascade")
     assert len(calls) == 1
+
+
+def test_weak_picks_are_not_learned(monkeypatch):
+    seen = []
+    monkeypatch.setattr(sr, "record_use", lambda project, names, now: seen.append(names))
+    monkeypatch.setattr(sr, "fuzzy_store", lambda *a, **k: None)
+    base = {"status": "ok", "source": "jev", "skills": [{"name": "a"}]}
+    sr._learn("p", "turn", dict(base, top_match_prob=0.6))
+    assert seen == []
+    sr._learn("p", "turn", dict(base, top_match_prob=0.8))
+    assert seen == [["a"]]

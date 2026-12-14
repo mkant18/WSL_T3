@@ -124,10 +124,12 @@ PER_BATCH_TOP = 3
 FINALISTS_MAX = 20
 GATE_FLOOR = 0.85
 PRIOR_FLOOR = 0.40
-# A second stage-1 pass with the skills dealt into different batches cancels the batch-mate
-# noise (one ordering flips 7-9 of 12 final picks). It doubles stage-1 spend, so it runs only
-# while today's Jev spend is under this share of the pacing allowance.
-ENSEMBLE = True
+# Optional second stage-1 pass with the skills dealt into different batches (run in parallel).
+# It doubles stage-1 spend and, replayed on 20 real turns, did NOT beat a single per-batch pass
+# against a leave-one-out consensus (F1 0.75 vs 0.79-0.81), so it is OFF by default
+# (SKILLROUTE_ENSEMBLE=1 enables it). When on, it runs only while today's Jev spend is under
+# this share of the pacing allowance.
+ENSEMBLE = False
 ENSEMBLE_MAX_PACE = 0.7
 NEED_THRESHOLD = 0.5
 MATCH_THRESHOLD = 0.5
@@ -749,6 +751,7 @@ AUDIT_EVERY = 10
 AUDIT_WINDOW = 20
 AUDIT_MIN_SAMPLES = 5
 AUDIT_MIN_AGREE = 0.90
+AUDIT_MIN_OVERLAP = 0.5      # Jaccard of the fresh and the reused skill sets that counts as agreeing
 FUZZY_COOLDOWN = 86400.0
 
 _STOP = frozenset("""the and for with that this from into you your are can not but please just also then
@@ -956,6 +959,8 @@ def _learn(project: str | None, turn: str, result: dict) -> None:
     """Record a settled Jev answer: bump its skills, remember the turn for fuzzy reuse."""
     if not project or result.get("degraded") or result.get("status") != "ok" or result.get("source") != "jev":
         return
+    if result.get("skills") and float(result.get("top_match_prob", 1.0)) < CASCADE_ACCEPT:
+        return          # a weak pick must not be pinned or reused for free
     names = [s["name"] for s in result.get("skills") or []]
     now = _now()
     record_use(project, names, now)
@@ -1226,7 +1231,7 @@ def stage1(turn: str, skills: list[dict], timeout: float, layout: int = 0) -> tu
 
 
 def merge_stage1(a: Ranked, b: Ranked) -> Ranked:
-    """Union of two passes: best prior per skill, union of picks, the higher gate."""
+    """Union of two passes: best prior per skill, union of picks, the mean gate."""
     def union(pairs):
         best: dict[str, tuple[float, dict]] = {}
         for p, s in pairs:
@@ -1236,7 +1241,7 @@ def merge_stage1(a: Ranked, b: Ranked) -> Ranked:
 
     out = Ranked(union(list(a) + list(b)))
     out.picks = union((a.picks or []) + (b.picks or []))[:FINALISTS_MAX]
-    out.gate = max(a.gate or 0.0, b.gate or 0.0)
+    out.gate = ((a.gate or 0.0) + (b.gate or 0.0)) / 2      # mean: two chances must not double the false accepts
     return out
 
 
@@ -1250,7 +1255,8 @@ def passes_gate(ranked: list, prior_floor: float = PRIOR_FLOOR) -> bool:
 
 def ensemble_ok() -> bool:
     """A second stage-1 pass only while Jev spend today is under ENSEMBLE_MAX_PACE of the allowance."""
-    if not ENSEMBLE or os.environ.get("SKILLROUTE_ENSEMBLE", "1").strip() == "0":
+    flag = os.environ.get("SKILLROUTE_ENSEMBLE", "").strip()
+    if flag == "0" or not (ENSEMBLE or flag == "1"):
         return False
     try:
         st = budget_state(_now())
@@ -1343,8 +1349,9 @@ def route(turn: str, skills: list[dict], top_k: int = 3, use_jev: bool = True,
             return payload
         out = payload
         if audit_row is not None:
-            fresh = sorted(s["name"] for s in payload.get("skills") or [])
-            agree = fresh == sorted(audit_row["names"])
+            fresh, old = {s["name"] for s in payload.get("skills") or []}, set(audit_row["names"])
+            # Layout noise reshuffles the tail, so agreement means the answers mostly overlap.
+            agree = len(fresh & old) / max(len(fresh | old), 1) >= AUDIT_MIN_OVERLAP if fresh | old else True
             audit_note(project, agree, _now())
             if agree:
                 fuzzy_touch_or_drop(project, audit_row["key"], _now(), drop=False)
@@ -1459,7 +1466,7 @@ def route(turn: str, skills: list[dict], top_k: int = 3, use_jev: bool = True,
                 c_short = [(p, s) for p, s in c_ranked if p >= SHORTLIST_FLOOR][:FINALISTS]
                 c_chosen: list = []
                 c_judged: dict = {"needs_skill": 0.0, "matches": []}
-                if c_short and passes_gate(c_ranked, prior_floor):
+                if c_short and c_ranked[0][0] >= prior_floor:     # one small batch: priors are comparable
                     c_left = max(MIN_STAGE2_SECONDS, budget - (time.time() - started))
                     c_judged = stage2(turn[:MAX_TASK_CHARS], c_short, c_left, need_threshold, match_threshold)
                     # An in-set answer must be convincing: a weak match here could beat a better
@@ -1482,13 +1489,18 @@ def route(turn: str, skills: list[dict], top_k: int = 3, use_jev: bool = True,
                         "best_prior": round(c_ranked[0][0], 3)})))
 
     try:
-        ranked, _calls = stage1(turn[:MAX_TASK_CHARS], skills, budget)
-        if audit_row is None and getattr(ranked, "gate", None) is not None and ensemble_ok():
-            try:
-                ranked = merge_stage1(ranked, stage1(turn[:MAX_TASK_CHARS], skills, budget, layout=1)[0])
-            except Exception as exc:  # noqa: BLE001 - the second pass is a bonus, never a failure
-                if verbose:
-                    print(f"[ensemble pass skipped: {exc}]", file=sys.stderr)
+        if audit_row is None and ensemble_ok():
+            # Both layouts at once: same latency as one pass. The second is a bonus, never a failure.
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                second = pool.submit(stage1, turn[:MAX_TASK_CHARS], skills, budget, 1)
+                ranked, _calls = stage1(turn[:MAX_TASK_CHARS], skills, budget)
+                try:
+                    ranked = merge_stage1(ranked, second.result()[0])
+                except Exception as exc:  # noqa: BLE001
+                    if verbose:
+                        print(f"[ensemble pass skipped: {exc}]", file=sys.stderr)
+        else:
+            ranked, _calls = stage1(turn[:MAX_TASK_CHARS], skills, budget)
     except Exception as exc:  # noqa: BLE001 - transport errors and malformed replies
         # JevTimeout/RuntimeError mean "Jev could not answer"; a KeyError, TypeError
         # or ValueError here means the reply shape was wrong. Both are a fail-open
