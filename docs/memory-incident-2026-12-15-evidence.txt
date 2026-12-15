@@ -1,0 +1,255 @@
+2026-12-15T04:54:49-05:00
+6.18.33.2-microsoft-standard-WSL2
+MemTotal:       41072252 kB
+MemFree:        19074392 kB
+MemAvailable:   34158776 kB
+Buffers:          338560 kB
+Cached:         15572436 kB
+SwapCached:       424488 kB
+Active:         14489672 kB
+Inactive:        6152660 kB
+Active(anon):    1350876 kB
+Inactive(anon):  4042872 kB
+Active(file):   13138796 kB
+Inactive(file):  2109788 kB
+Unevictable:           8 kB
+Mlocked:               8 kB
+SwapTotal:      10485760 kB
+SwapFree:        6561060 kB
+Dirty:              4684 kB
+Writeback:           256 kB
+AnonPages:       4442644 kB
+Mapped:          7059340 kB
+Shmem:            662376 kB
+KReclaimable:     280264 kB
+Slab:             510964 kB
+SReclaimable:     280264 kB
+SUnreclaim:       230700 kB
+KernelStack:       29552 kB
+PageTables:       180672 kB
+SecPageTables:         0 kB
+NFS_Unstable:          0 kB
+Bounce:                0 kB
+WritebackTmp:          0 kB
+CommitLimit:    31021884 kB
+Committed_AS:   24011644 kB
+VmallocTotal:   34359738367 kB
+VmallocUsed:       65336 kB
+VmallocChunk:          0 kB
+Percpu:            11072 kB
+HardwareCorrupted:     0 kB
+AnonHugePages:         0 kB
+ShmemHugePages:        0 kB
+ShmemPmdMapped:        0 kB
+FileHugePages:    731136 kB
+FilePmdMapped:    165888 kB
+Unaccepted:            0 kB
+Balloon:               0 kB
+HugePages_Total:       0
+HugePages_Free:        0
+HugePages_Rsvd:        0
+HugePages_Surp:        0
+Hugepagesize:       2048 kB
+Hugetlb:               0 kB
+DirectMap4k:       99328 kB
+DirectMap2M:    11433984 kB
+DirectMap1G:    38797312 kB
+some avg10=0.00 avg60=6.23 avg300=18.82 total=791560403
+full avg10=0.00 avg60=6.02 avg300=18.37 total=773839020
+Node 0, zone    DMA32  28042  19205  10396   5140   2125    958    413    213     81     98    355 
+Node 0, zone   Normal 623489 519205 203400  63134  19388   5908   2058    765    348    396     63 
+Filesystem      Size  Used Avail Use% Mounted on
+tmpfs            20G  1.4G   19G   7% /tmp
+2026-12-15T04:02:31-05:00 MKsPC kernel: find: page allocation failure: order:4, mode:0x40dc0(GFP_KERNEL|__GFP_ZERO|__GFP_COMP), nodemask=(null),cpuset=user.slice,mems_allowed=0
+2026-12-15T04:02:31-05:00 MKsPC kernel: CPU: 14 UID: 1000 PID: 13160 Comm: find Tainted: G        W    L      6.18.33.2-microsoft-standard-WSL2 #1 PREEMPT(none) 
+2026-12-15T04:02:31-05:00 MKsPC kernel: Tainted: [W]=WARN, [L]=SOFTLOCKUP
+2026-12-15T04:02:31-05:00 MKsPC kernel: Call Trace:
+2026-12-15T04:02:31-05:00 MKsPC kernel:  <TASK>
+2026-12-15T04:02:31-05:00 MKsPC kernel:  dump_stack_lvl+0x70/0x90
+2026-12-15T04:02:31-05:00 MKsPC kernel:  dump_stack+0x14/0x20
+2026-12-15T04:02:31-05:00 MKsPC kernel:  warn_alloc+0x10a/0x180
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? __alloc_pages_direct_compact+0xa0/0x250
+2026-12-15T04:02:31-05:00 MKsPC kernel:  __alloc_pages_slowpath.constprop.0+0x2a3/0xe30
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  __alloc_frozen_pages_noprof+0x31c/0x330
+2026-12-15T04:02:31-05:00 MKsPC kernel:  alloc_pages_mpol+0x7e/0x170
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? v9fs_alloc_rdir_buf.isra.0+0x2c/0x40
+2026-12-15T04:02:31-05:00 MKsPC kernel:  alloc_frozen_pages_noprof+0x54/0x90
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ___kmalloc_large_node+0xab/0xd0
+2026-12-15T04:02:31-05:00 MKsPC kernel:  __kmalloc_large_node_noprof+0x22/0xb0
+2026-12-15T04:02:31-05:00 MKsPC kernel:  __kmalloc_noprof+0x3dc/0x610
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? psi_group_change+0x126/0x340
+2026-12-15T04:02:31-05:00 MKsPC kernel:  v9fs_alloc_rdir_buf.isra.0+0x2c/0x40
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? v9fs_alloc_rdir_buf.isra.0+0x2c/0x40
+2026-12-15T04:02:31-05:00 MKsPC kernel:  v9fs_dir_readdir_dotl+0x51/0x1b0
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? pdu_read+0x39/0x50
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? p9pdu_readf+0x575/0x9b0
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? update_curr+0x30/0x110
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? pdu_read+0x39/0x50
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? p9pdu_readf+0x575/0x9b0
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? selinux_file_permission+0x12d/0x1a0
+2026-12-15T04:02:31-05:00 MKsPC kernel:  iterate_dir+0xb1/0x240
+2026-12-15T04:02:31-05:00 MKsPC kernel:  __x64_sys_getdents64+0x7c/0x110
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? __pfx_filldir64+0x10/0x10
+2026-12-15T04:02:31-05:00 MKsPC kernel:  x64_sys_call+0x1fd7/0x20f0
+2026-12-15T04:02:31-05:00 MKsPC kernel:  do_syscall_64+0x73/0x990
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? radix_tree_delete_item+0x69/0xd0
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? _raw_spin_unlock+0x12/0x30
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? alloc_fd+0x11e/0x190
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? p9_req_put+0xae/0xf0
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? f_dupfd+0x64/0xa0
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? do_fcntl+0x32a/0x700
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? __x64_sys_fcntl+0x93/0x120
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? x64_sys_call+0x1852/0x20f0
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? do_syscall_64+0x73/0x990
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? __rseq_handle_notify_resume+0xaf/0x490
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? exit_to_user_mode_loop+0xc4/0x100
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? do_syscall_64+0x28a/0x990
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? do_fcntl+0x32a/0x700
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? x64_sys_call+0x1852/0x20f0
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? do_syscall_64+0x73/0x990
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? exit_to_user_mode_loop+0xc4/0x100
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? __x64_sys_fcntl+0x93/0x120
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? x64_sys_call+0x1852/0x20f0
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? do_syscall_64+0x73/0x990
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? do_syscall_64+0x28a/0x990
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? do_syscall_64+0x73/0x990
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? do_syscall_64+0x73/0x990
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? do_syscall_64+0x73/0x990
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? do_syscall_64+0x28a/0x990
+2026-12-15T04:02:31-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:02:31-05:00 MKsPC kernel:  entry_SYSCALL_64_after_hwframe+0x76/0x7e
+2026-12-15T04:02:31-05:00 MKsPC kernel: RIP: 0033:0x7df7ee6f65d7
+2026-12-15T04:02:31-05:00 MKsPC kernel: Code: 11 00 64 c7 00 16 00 00 00 31 c0 eb 9f e8 e1 ed 04 00 90 f3 0f 1e fa b8 ff ff ff 7f 48 39 c2 48 0f 47 d0 b8 d9 00 00 00 0f 05 <48> 3d 00 f0 ff ff 77 01 c3 48 8b 15 01 b8 11 00 f7 d8 64 89 02 48
+2026-12-15T04:02:31-05:00 MKsPC kernel: RSP: 002b:00007ffc48123728 EFLAGS: 00000293 ORIG_RAX: 00000000000000d9
+2026-12-15T04:02:31-05:00 MKsPC kernel: RAX: ffffffffffffffda RBX: 0000000000000000 RCX: 00007df7ee6f65d7
+2026-12-15T04:02:31-05:00 MKsPC kernel: RDX: 0000000000008000 RSI: 000060f2a6eb2910 RDI: 0000000000000006
+2026-12-15T04:02:31-05:00 MKsPC kernel: RBP: 00007ffc48123760 R08: 000060f2a6eb28e4 R09: 00000000ffffffff
+2026-12-15T04:02:31-05:00 MKsPC kernel: R10: 0000000000000022 R11: 0000000000000293 R12: 000060f2a6e9b2b0
+2026-12-15T04:02:31-05:00 MKsPC kernel: R13: 0000000000000000 R14: 000060f2a6eabaa0 R15: 000060f2a6e9b2b0
+2026-12-15T04:02:31-05:00 MKsPC kernel:  </TASK>
+2026-12-15T04:02:31-05:00 MKsPC kernel: Mem-Info:
+2026-12-15T04:02:31-05:00 MKsPC kernel: active_anon:239894 inactive_anon:1747743 isolated_anon:0
+                                         active_file:6324691 inactive_file:1480460 isolated_file:0
+                                         unevictable:2 dirty:647 writeback:27
+                                         slab_reclaimable:210299 slab_unreclaimable:64826
+                                         mapped:1233602 shmem:275832 pagetables:33609
+                                         sec_pagetables:0 bounce:0
+                                         kernel_misc_reclaimable:0
+                                         free:88583 free_pcp:287 free_cma:0
+2026-12-15T04:02:31-05:00 MKsPC kernel: Node 0 active_anon:959576kB inactive_anon:6990972kB active_file:25298764kB inactive_file:5921840kB unevictable:8kB isolated(anon):0kB isolated(file):0kB mapped:4934408kB dirty:2588kB writeback:108kB shmem:1103328kB shmem_thp:0kB shmem_pmdmapped:0kB anon_thp:4096kB kernel_stack:30720kB pagetables:134436kB sec_pagetables:0kB all_unreclaimable? no Balloon:0kB
+2026-12-15T04:02:31-05:00 MKsPC kernel: Node 0 DMA32 free:159528kB boost:0kB min:4380kB low:8372kB high:12364kB reserved_highatomic:0KB free_highatomic:0KB active_anon:20424kB inactive_anon:411528kB active_file:2446432kB inactive_file:700508kB unevictable:0kB writepending:184kB zspages:0kB present:4061820kB managed:3995648kB mlocked:0kB bounce:0kB free_pcp:324kB local_pcp:0kB free_cma:0kB
+2026-12-15T04:02:31-05:00 MKsPC kernel: lowmem_reserve[]: 0 36207 36207 36207
+2026-12-15T04:02:31-05:00 MKsPC kernel: Node 0 Normal free:194804kB boost:55296kB min:95968kB low:133032kB high:170096kB reserved_highatomic:2048KB free_highatomic:512KB active_anon:939152kB inactive_anon:6578964kB active_file:22852096kB inactive_file:5220960kB unevictable:8kB writepending:2512kB zspages:0kB present:37879808kB managed:37076604kB mlocked:8kB bounce:0kB free_pcp:824kB local_pcp:0kB free_cma:0kB
+2026-12-15T04:02:31-05:00 MKsPC kernel: lowmem_reserve[]: 0 0 0 0
+2026-12-15T04:02:31-05:00 MKsPC kernel: Node 0 DMA32: 803*4kB (UME) 1045*8kB (UME) 660*16kB (UME) 587*32kB (UME) 383*64kB (UE) 241*128kB (UME) 120*256kB (UE) 32*512kB (UME) 4*1024kB (M) 4*2048kB (M) 1*4096kB (M) = 159764kB
+2026-12-15T04:02:31-05:00 MKsPC kernel: Node 0 Normal: 195*4kB (UME) 642*8kB (UMEH) 715*16kB (UMEH) 1148*32kB (UMEH) 458*64kB (UME) 75*128kB (UE) 4*256kB (UE) 1*512kB (M) 1*1024kB (M) 28*2048kB (M) 10*4096kB (M) = 193868kB
+2026-12-15T04:02:31-05:00 MKsPC kernel: Node 0 hugepages_total=0 hugepages_free=0 hugepages_surp=0 hugepages_size=1048576kB
+2026-12-15T04:02:31-05:00 MKsPC kernel: Node 0 hugepages_total=0 hugepages_free=0 hugepages_surp=0 hugepages_size=2048kB
+2026-12-15T04:02:31-05:00 MKsPC kernel: 8151166 total pagecache pages
+2026-12-15T04:02:31-05:00 MKsPC kernel: 70118 pages in swap cache
+2026-12-15T04:02:31-05:00 MKsPC kernel: Free swap  = 8526856kB
+2026-12-15T04:02:31-05:00 MKsPC kernel: Total swap = 10485760kB
+2026-12-15T04:02:31-05:00 MKsPC kernel: 10485407 pages RAM
+2026-12-15T04:02:31-05:00 MKsPC kernel: 0 pages HighMem/MovableOnly
+2026-12-15T04:02:31-05:00 MKsPC kernel: 217344 pages reserved
+2026-12-15T04:02:31-05:00 MKsPC kernel: 0 pages hwpoisoned
+2026-12-15T04:51:44-05:00 MKsPC kernel: warn_alloc: 7 callbacks suppressed
+2026-12-15T04:51:44-05:00 MKsPC kernel: kworker/0:3: page allocation failure: order:7, mode:0xdc0(GFP_KERNEL|__GFP_ZERO), nodemask=(null),cpuset=/,mems_allowed=0
+2026-12-15T04:51:44-05:00 MKsPC kernel: CPU: 0 UID: 0 PID: 10689 Comm: kworker/0:3 Tainted: G        W    L      6.18.33.2-microsoft-standard-WSL2 #1 PREEMPT(none) 
+2026-12-15T04:51:44-05:00 MKsPC kernel: Tainted: [W]=WARN, [L]=SOFTLOCKUP
+2026-12-15T04:51:44-05:00 MKsPC kernel: Workqueue: hv_pri_chan vmbus_add_channel_work
+2026-12-15T04:51:44-05:00 MKsPC kernel: Call Trace:
+2026-12-15T04:51:44-05:00 MKsPC kernel:  <TASK>
+2026-12-15T04:51:44-05:00 MKsPC kernel:  dump_stack_lvl+0x70/0x90
+2026-12-15T04:51:44-05:00 MKsPC kernel:  dump_stack+0x14/0x20
+2026-12-15T04:51:44-05:00 MKsPC kernel:  warn_alloc+0x10a/0x180
+2026-12-15T04:51:44-05:00 MKsPC kernel:  ? __alloc_pages_direct_compact+0xa0/0x250
+2026-12-15T04:51:44-05:00 MKsPC kernel:  __alloc_pages_slowpath.constprop.0+0x2a3/0xe30
+2026-12-15T04:51:44-05:00 MKsPC kernel:  __alloc_frozen_pages_noprof+0x31c/0x330
+2026-12-15T04:51:44-05:00 MKsPC kernel:  __alloc_pages_noprof+0x12/0x30
+2026-12-15T04:51:44-05:00 MKsPC kernel:  vmbus_alloc_ring+0x78/0xd0
+2026-12-15T04:51:44-05:00 MKsPC kernel:  ? __pfx_hvs_channel_cb+0x10/0x10
+2026-12-15T04:51:44-05:00 MKsPC kernel:  vmbus_open+0x29/0x80
+2026-12-15T04:51:44-05:00 MKsPC kernel:  ? vsock_assign_transport+0x1ed/0x270
+2026-12-15T04:51:44-05:00 MKsPC kernel:  hvs_probe+0x1f4/0x4c0
+2026-12-15T04:51:44-05:00 MKsPC kernel:  vmbus_probe+0x42/0xa0
+2026-12-15T04:51:44-05:00 MKsPC kernel:  really_probe+0xdf/0x3a0
+2026-12-15T04:51:44-05:00 MKsPC kernel:  ? __pfx___device_attach_driver+0x10/0x10
+2026-12-15T04:51:44-05:00 MKsPC kernel:  __driver_probe_device+0x89/0x190
+2026-12-15T04:51:44-05:00 MKsPC kernel:  driver_probe_device+0x24/0xa0
+2026-12-15T04:51:44-05:00 MKsPC kernel:  __device_attach_driver+0x98/0x120
+2026-12-15T04:51:44-05:00 MKsPC kernel:  bus_for_each_drv+0x8a/0xe0
+2026-12-15T04:51:44-05:00 MKsPC kernel:  __device_attach+0xb5/0x1c0
+2026-12-15T04:51:44-05:00 MKsPC kernel:  device_initial_probe+0x17/0x20
+2026-12-15T04:51:44-05:00 MKsPC kernel:  bus_probe_device+0x9d/0xa0
+2026-12-15T04:51:44-05:00 MKsPC kernel:  device_add+0x679/0x8a0
+2026-12-15T04:51:44-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:51:44-05:00 MKsPC kernel:  ? hrtimer_setup+0x27/0x80
+2026-12-15T04:51:44-05:00 MKsPC kernel:  device_register+0x1e/0x30
+2026-12-15T04:51:44-05:00 MKsPC kernel:  vmbus_device_register+0x87/0x130
+2026-12-15T04:51:44-05:00 MKsPC kernel:  vmbus_add_channel_work+0x146/0x1d0
+2026-12-15T04:51:44-05:00 MKsPC kernel:  process_one_work+0x19b/0x3c0
+2026-12-15T04:51:44-05:00 MKsPC kernel:  worker_thread+0x1a3/0x320
+2026-12-15T04:51:44-05:00 MKsPC kernel:  ? srso_alias_return_thunk+0x5/0xfbef5
+2026-12-15T04:51:44-05:00 MKsPC kernel:  ? __pfx_worker_thread+0x10/0x10
+2026-12-15T04:51:44-05:00 MKsPC kernel:  kthread+0x111/0x240
+2026-12-15T04:51:44-05:00 MKsPC kernel:  ? _raw_spin_unlock_irq+0x12/0x40
+2026-12-15T04:51:44-05:00 MKsPC kernel:  ? __pfx_kthread+0x10/0x10
+2026-12-15T04:51:44-05:00 MKsPC kernel:  ret_from_fork+0x13c/0x1a0
+2026-12-15T04:51:44-05:00 MKsPC kernel:  ? __pfx_kthread+0x10/0x10
+2026-12-15T04:51:44-05:00 MKsPC kernel:  ret_from_fork_asm+0x1a/0x30
+2026-12-15T04:51:44-05:00 MKsPC kernel:  </TASK>
+2026-12-15T04:51:44-05:00 MKsPC kernel: Mem-Info:
+2026-12-15T04:51:44-05:00 MKsPC kernel: active_anon:4448490 inactive_anon:1868910 isolated_anon:123
+                                         active_file:3347910 inactive_file:287790 isolated_file:9
+                                         unevictable:2 dirty:11797 writeback:0
+                                         slab_reclaimable:71384 slab_unreclaimable:58655
+                                         mapped:2090983 shmem:4886044 pagetables:50999
+                                         sec_pagetables:0 bounce:0
+                                         kernel_misc_reclaimable:0
+                                         free:53816 free_pcp:0 free_cma:0
+2026-12-15T04:51:44-05:00 MKsPC kernel: Node 0 active_anon:17793960kB inactive_anon:7475640kB active_file:13391640kB inactive_file:1151160kB unevictable:8kB isolated(anon):492kB isolated(file):36kB mapped:8363932kB dirty:47188kB writeback:0kB shmem:19544176kB shmem_thp:0kB shmem_pmdmapped:0kB anon_thp:0kB kernel_stack:31288kB pagetables:203996kB sec_pagetables:0kB all_unreclaimable? no Balloon:0kB
+2026-12-15T04:51:44-05:00 MKsPC kernel: Node 0 DMA32 free:149540kB boost:0kB min:4380kB low:8372kB high:12364kB reserved_highatomic:0KB free_highatomic:0KB active_anon:2537508kB inactive_anon:175568kB active_file:1088412kB inactive_file:5696kB unevictable:0kB writepending:84kB zspages:0kB present:4061820kB managed:3995648kB mlocked:0kB bounce:0kB free_pcp:0kB local_pcp:0kB free_cma:0kB
+2026-12-15T04:51:44-05:00 MKsPC kernel: lowmem_reserve[]: 0 36207 36207 36207
+2026-12-15T04:51:44-05:00 MKsPC kernel: Node 0 Normal free:65724kB boost:24576kB min:65248kB low:102312kB high:139376kB reserved_highatomic:2048KB free_highatomic:148KB active_anon:15256048kB inactive_anon:7299824kB active_file:12302964kB inactive_file:1145428kB unevictable:8kB writepending:48172kB zspages:0kB present:37879808kB managed:37076604kB mlocked:8kB bounce:0kB free_pcp:0kB local_pcp:0kB free_cma:0kB
+2026-12-15T04:51:44-05:00 MKsPC kernel: lowmem_reserve[]: 0 0 0 0
+2026-12-15T04:51:44-05:00 MKsPC kernel: Node 0 DMA32: 195*4kB (UE) 648*8kB (UME) 545*16kB (UME) 530*32kB (UME) 377*64kB (UME) 251*128kB (UME) 117*256kB (UME) 34*512kB (UME) 0*1024kB 1*2048kB (M) 3*4096kB (M) = 149596kB
+2026-12-15T04:51:44-05:00 MKsPC kernel: Node 0 Normal: 765*4kB (UMEH) 444*8kB (UMEH) 231*16kB (UME) 228*32kB (UME) 154*64kB (UME) 276*128kB (UMEH) 3*256kB (UM) 1*512kB (M) 1*1024kB (U) 0*2048kB 0*4096kB = 65092kB
+2026-12-15T04:51:44-05:00 MKsPC kernel: Node 0 hugepages_total=0 hugepages_free=0 hugepages_surp=0 hugepages_size=1048576kB
+2026-12-15T04:51:44-05:00 MKsPC kernel: Node 0 hugepages_total=0 hugepages_free=0 hugepages_surp=0 hugepages_size=2048kB
+2026-12-15T04:51:44-05:00 MKsPC kernel: 8624128 total pagecache pages
+2026-12-15T04:51:44-05:00 MKsPC kernel: 102654 pages in swap cache
+2026-12-15T04:51:44-05:00 MKsPC kernel: Free swap  = 6619640kB
+2026-12-15T04:51:44-05:00 MKsPC kernel: Total swap = 10485760kB
+2026-12-15T04:51:44-05:00 MKsPC kernel: 10485407 pages RAM
+2026-12-15T04:51:44-05:00 MKsPC kernel: 0 pages HighMem/MovableOnly
+2026-12-15T04:51:44-05:00 MKsPC kernel: 217344 pages reserved
+2026-12-15T04:51:44-05:00 MKsPC kernel: 0 pages hwpoisoned

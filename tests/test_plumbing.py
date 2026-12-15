@@ -128,9 +128,10 @@ def test_merge_hooks_legacy_telemetry_variants_removed_user_hooks_kept(tmp_path)
         "python3 -m wsl_t3.cli log sync --quiet || true",
         "python3 -m wsl_t3.cli log sync",
     ]
+    old_forms.append(f'[ -x "{root}/.venv/bin/python" ] && "{root}/.venv/bin/python" -I -m wsl_t3.cli log sync --quiet || true')
     user_cmds = ["echo keep-me", "python3 -m wsl_t3.cli log sync --verbose || true", "gh axi hook"]
     settings = {"hooks": {"SessionEnd": [{"hooks": [{"type": "command", "command": c} for c in old_forms + user_cmds]}]}}
-    new = f'[ -x "{root}/.venv/bin/python" ] && "{root}/.venv/bin/python" -I -m wsl_t3.cli log sync --quiet || true'
+    new = f'[ -x "{root}/.venv/bin/python" ] && "{root}/.venv/bin/python" -I -m wsl_t3.cli log sync --quiet --background || true'
     snip_path = snip(tmp_path, "telemetry-sync.json", cmd=new.replace(str(root), "{root}"), event="SessionEnd")
     managed = {}
     out = harness.merge_hooks(settings, [snip_path], root, managed=managed)

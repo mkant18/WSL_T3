@@ -10,9 +10,12 @@ servers:
   context7:
     enabled: true
     description: "Upstash Context7 live library and SDK documentation MCP"
-    command: npx
-    args: ["-y", "@upstash/context7-mcp"]
+    # Globally installed binary (npm i -g @upstash/context7-mcp): npx re-resolves the package on every start and can
+    # exceed the host's 30s MCP connect timeout. The key stays in Doppler; context7 reads CONTEXT7_API_KEY.
+    command: sh
+    args: ["-c", 'CONTEXT7_API_KEY="$CONTEXT7_KEY" exec context7-mcp']
     env: {}
+    doppler: {project: local_runner, config: dev_agent_claude}
     t3_builtin: true
     hosts: [claude, codex, antigravity, pi, hermes]
 

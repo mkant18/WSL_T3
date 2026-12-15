@@ -226,10 +226,10 @@ def _snippet_groups(path, warn):
 
 
 def _legacy_telemetry_sync_re(root):
-    """Regex for known historical wsl-t3 telemetry-sync hook commands (pre-manifest installs, before the -I hardening).
+    """Regex for known historical wsl-t3 telemetry-sync hook commands (pre-manifest installs, before background admission).
     Only these exact shapes are treated as legacy wsl-t3 entries; anything else is a user hook and is never removed."""
     py = re.escape(f"{root}/.venv/bin/python")
-    return re.compile(rf'^(?:\[ -x "{py}" \] && )?(?:python3|"{py}") -m wsl_t3\.cli log sync(?: --quiet)?(?: \|\| true)?$')
+    return re.compile(rf'^(?:\[ -x "{py}" \] && )?(?:python3|"{py}") (?:-I )?-m wsl_t3\.cli log sync(?: --quiet)?(?: \|\| true)?$')
 
 
 def _drop_legacy_telemetry(hooks, event, root, warn):

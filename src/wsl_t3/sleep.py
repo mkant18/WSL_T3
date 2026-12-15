@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import audit, cluster, shim_opt, skillopt, telemetry, telemetry_opt, tokens
+from . import audit, cluster, resources, shim_opt, skillopt, telemetry, telemetry_opt, tokens
 from .store import Store
 
 SLEEP_SYSTEM = (
@@ -137,6 +137,9 @@ def session_notice(cfg: dict) -> str:
                 issue_url = st.kv_get(f"degraded_issue:{slug}")
                 issue_part = f" ({issue_url})" if issue_url else ""
                 return f"wsl-t3: DEGRADED patch '{slug}'{issue_part} — run: wsl-t3 rollback {slug}"
+        queued = resources.notice(cfg)
+        if queued:
+            return queued
         notices = telemetry.check_notices(cfg, st, cheap=True)
         if notices:
             return notices[0]

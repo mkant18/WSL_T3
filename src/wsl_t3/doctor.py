@@ -341,6 +341,18 @@ def checks(cfg, offline=False):
         out.append((name, "ok" if ok else ("warn" if warn else "FAIL"), detail))
 
     add("python", True, os.sys.version.split()[0])
+    from . import resources
+    try:
+        sample = resources.status(cfg)
+        detail = f"available={sample['available_bytes']} bytes; observations={sample['availability']}"
+        if sample['reasons']:
+            detail += "; " + "; ".join(sample['reasons'])
+        add("memory pressure", not sample['pressure'] and sample['availability'] == 'ok', detail, warn=True)
+        queued = resources.notice(cfg)
+        if queued:
+            add("optional work", False, queued, warn=True)
+    except (OSError, ValueError) as e:
+        add("memory pressure", False, str(e), warn=True)
     for c, req in [("yt-dlp", True), ("ffmpeg", True), ("gh", True), ("doppler", True), ("nsb", True), ("git", True)]:
         w = _which(c) or (str(cfg["root"] / ".venv/bin/yt-dlp") if c == "yt-dlp" and (cfg["root"] / ".venv/bin/yt-dlp").exists() else None)
         add(c, bool(w), w or "missing", warn=not req)

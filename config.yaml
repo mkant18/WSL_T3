@@ -120,3 +120,7 @@ skillopt:
   sleep_max_input_tokens: 4000
   slow_update_interval_days: 7
   file_degraded_issue: true             # file a deduplicated GitHub issue before SessionStart warning
+
+resources:
+  # Default: state_dir/resource-tmp, owned mode 0700. Unknown/RAM filesystems are rejected.
+  temp_dir: null                        # set an absolute disk-backed scratch path if state lives on tmpfs

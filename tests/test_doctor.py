@@ -177,6 +177,7 @@ def test_checks_report_warn_for_all_stack_items_on_empty_home(home, tmp_path, mo
 
 
 def test_checks_report_ok_for_all_stack_items_when_installed(home, tmp_path, monkeypatch):
+    monkeypatch.setattr(doctor, "_which", lambda n: f"/opt/bin/{n}")
     _skill(home, "ponytail")
     _skill(home, "tdd")
     _write(home / ".claude/settings.json", {**_hooks("guard_destructive.py", "stop_verify.py"),
