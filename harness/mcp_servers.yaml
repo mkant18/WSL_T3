@@ -35,7 +35,7 @@ servers:
     # Bearer token lives only in Doppler (CODEMODE_MCP_TOKEN) and as the Worker secret MCP_AUTH_TOKEN.
     # Needs `npm i -g mcp-remote` (global binary: npx re-resolution can exceed the 30s MCP connect timeout).
     command: sh
-    args: ["-c", 'exec mcp-remote https://codemode-mcp.michaelkantercpc.workers.dev/mcp --transport http-only --header "Authorization:Bearer ${CODEMODE_MCP_TOKEN}"']
+    args: ["-c", 'exec mcp-remote https://codemode-mcp.michaelkantercpc.workers.dev/mcp --transport http-only --header "Authorization:Bearer $CODEMODE_MCP_TOKEN"']
     env: {}
     doppler: {project: local_runner, config: dev_agent_claude}
     t3_builtin: false

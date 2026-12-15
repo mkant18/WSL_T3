@@ -233,7 +233,8 @@ def test_repo_declares_codemode_bridge_with_doppler_held_token(cfg):
     assert s["args"][:6] == ["run", "-p", "local_runner", "-c", "dev_agent_claude", "--"]
     script = s["args"][-1]
     assert "exec mcp-remote https://codemode-mcp.michaelkantercpc.workers.dev/mcp" in script
-    assert "--transport http-only" in script and "${CODEMODE_MCP_TOKEN}" in script
+    assert "--transport http-only" in script and "$CODEMODE_MCP_TOKEN" in script
+    assert "${" not in script  # Claude Code expands ${VAR} at config load (warns, may blank it); sh must do it
     assert not any(len(a) >= 64 and all(c in "0123456789abcdef" for c in a) for a in s["args"])  # no hex token literal
     assert set(s["hosts"]) == set(harness.MCP_HOSTS)
     entry = harness._mcp_entry_for_host(s, "claude")
