@@ -46,6 +46,10 @@ The queue preserves the command arguments, deduplicates identical commands,
 and holds at most 16 distinct jobs (a full queue returns an error rather than
 dropping work). Resume waits at least 60 seconds after the most recent observed
 pressure. Failed/interrupted admissions back off exponentially to one hour.
+State reads are bounded at 512 KiB, including JSON escaping for a full queue.
+Malformed or oversized state is reported and preserved for inspection rather
+than treated as an empty queue. `resources resume` sends job output to stderr
+and returns one JSON result on stdout.
 After five failed/interrupted attempts, automatic retries pause and the notice
 points to `resources resume --force`. Jobs are removed only on success.
 Delivery is **at least once**: an interruption after side effects but before

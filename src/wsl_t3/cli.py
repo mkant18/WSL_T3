@@ -424,7 +424,8 @@ def main(argv=None):
             if args.kernel:
                 result["kernel"] = resources.kernel_warnings(cfg)
         elif args.resources_cmd == "resume":
-            result = resources.resume(cfg, main, force=args.force)
+            with contextlib.redirect_stdout(sys.stderr):
+                result = resources.resume(cfg, main, force=args.force)
         elif args.resources_cmd == "cleanup":
             result = {"removed": safe_temp.cleanup(cfg)}
         print(json.dumps(result, indent=2))

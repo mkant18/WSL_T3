@@ -173,6 +173,43 @@ def test_queue_capacity_preserves_existing_work(cfg):
     assert len(resources.pending(cfg)) == 16
 
 
+def test_maximum_escaped_queue_round_trips_without_losing_jobs(cfg):
+    for n in range(16):
+        # Repeated options are valid argparse input; all are retained for replay.
+        argv = ['sleep'] + ['--skill', chr(0x4e00 + n) * 1000] * 4
+        assert resources._valid_job(argv)
+        resources._enqueue(cfg, argv, 'fixture')
+    assert len(resources.pending(cfg)) == 16
+    path = cfg['paths']['state_dir'] / 'resources/queue.json'
+    assert path.stat().st_size > 262144
+    original = path.read_bytes()
+    with pytest.raises(RuntimeError, match='queue full'):
+        resources._enqueue(cfg, ['audit'], 'fixture')
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize('text', ['{broken', ' ' * (512 * 1024 + 1)])
+def test_unreadable_queue_is_reported_and_preserved(cfg, text):
+    with resources._locked(cfg, 'queue') as root:
+        path = root / 'queue.json'
+        path.write_text(text)
+    with pytest.raises(ValueError):
+        resources._enqueue(cfg, ['audit'], 'fixture')
+    assert path.read_text() == text
+
+
+def test_cli_resume_keeps_stdout_as_one_json_result(cfg, monkeypatch, capsys):
+    from wsl_t3 import telemetry
+    monkeypatch.setattr(resources, 'status', lambda cfg: sample(False))
+    monkeypatch.setattr(telemetry, 'sync', lambda *a, **kw: {'fixture': True})
+    argv = ['log', 'sync', '--json']
+    resources._enqueue(cfg, argv, 'fixture')
+    assert cli.main(['resources', 'resume']) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)['resumed'] == argv
+    assert json.loads(captured.err) == {'fixture': True}
+
+
 def test_kernel_reads_are_bounded_and_model_free(cfg, monkeypatch):
     monkeypatch.setattr(safe_temp, 'filesystem', lambda p: 'ext4')
     real_popen = subprocess.Popen

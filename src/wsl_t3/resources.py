@@ -77,9 +77,15 @@ def _locked(cfg, name, blocking=True):
 
 def _load(path, default):
     try:
-        return json.loads(_read(path, 262144))
-    except ValueError:
+        with path.open() as f:
+            # Six JSON characters per input character, plus job metadata, for
+            # all 16 maximum-size jobs. Never mistake truncated state for empty.
+            text = f.read(512 * 1024 + 1)
+    except FileNotFoundError:
         return default
+    if len(text) > 512 * 1024:
+        raise ValueError(f'{path}: resource state exceeds 512 KiB read limit')
+    return json.loads(text)
 
 
 def _save(path, data):
