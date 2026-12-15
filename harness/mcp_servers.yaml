@@ -27,3 +27,16 @@ servers:
     env: {}
     t3_builtin: false
     hosts: [claude, codex, antigravity, pi, hermes]
+
+  codemode:
+    enabled: true
+    description: "Cloudflare Code Mode Worker (~/codemode-mcp-worker): one `code` tool runs JS in a Dynamic Worker sandbox that batches remote tool calls"
+    # Remote Streamable-HTTP server bridged to stdio so every host gets it through the stdio-only schema above.
+    # Bearer token lives only in Doppler (CODEMODE_MCP_TOKEN) and as the Worker secret MCP_AUTH_TOKEN.
+    # Needs `npm i -g mcp-remote` (global binary: npx re-resolution can exceed the 30s MCP connect timeout).
+    command: sh
+    args: ["-c", 'exec mcp-remote https://codemode-mcp.michaelkantercpc.workers.dev/mcp --transport http-only --header "Authorization:Bearer ${CODEMODE_MCP_TOKEN}"']
+    env: {}
+    doppler: {project: local_runner, config: dev_agent_claude}
+    t3_builtin: false
+    hosts: [claude, codex, antigravity, pi, hermes]

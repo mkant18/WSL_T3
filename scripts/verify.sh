@@ -104,7 +104,7 @@ print('practice gate OK; staged drafts:', len(st))"
 hr "3d. TOKEN GATES (always-on self block <=150, on-demand skills <=400/400/800)"
 uv run --quiet python - <<'EOF'
 from wsl_t3 import tokens
-for f, lim in [("harness/instructions/wsl_t3_self.md", 150), ("skills/delusional-amplifier/SKILL.md", 400), ("skills/grill-me/SKILL.md", 400), ("skills/wayfinder/SKILL.md", 800)]:
+for f, lim in [("harness/instructions/wsl_t3_self.md", 150), ("harness/instructions/codemode.md", 150), ("skills/delusional-amplifier/SKILL.md", 400), ("skills/grill-me/SKILL.md", 400), ("skills/wayfinder/SKILL.md", 800)]:
     n = tokens.count(open(f).read()); print(f"{f}: {n} tokens (limit {lim})"); assert n <= lim, "TOKEN GATE FAIL"
 EOF
 
