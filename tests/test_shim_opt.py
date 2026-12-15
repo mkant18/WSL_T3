@@ -6,7 +6,7 @@ import shutil
 import pytest
 import yaml
 
-from wsl_t3 import prompt_shim, shim_opt, shim_review, tokens
+from wsl_t3 import prompt_shim, safe_temp, shim_opt, shim_review, tokens
 from wsl_t3.store import Store
 
 HELD_POS = "zzqx frobnicate the widget"
@@ -23,6 +23,7 @@ def _write_corpus(path, rows):
 @pytest.fixture
 def env(cfg, tmp_path, monkeypatch):
     """Private copy of the live rules + a tiny synthetic corpus, independent of the live regex wording."""
+    monkeypatch.setattr(safe_temp, "filesystem", lambda p: "ext4")  # tiny recorded filesystem fixture
     rules = tmp_path / "rules.yaml"
     shutil.copy(prompt_shim.DEFAULT_RULES_PATH, rules)
     monkeypatch.setenv("WSL_T3_SHIM_RULES", str(rules))

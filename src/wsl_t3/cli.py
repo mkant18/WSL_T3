@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import acquire as acq
 from . import apply as applymod
-from . import audit, cluster, config, cookies, doctor, enrich, extract, harness, judge, manifest, notion, profiles, prompt_shim, stage, telemetry, tokens
+from . import audit, cluster, config, cookies, doctor, enrich, extract, harness, judge, manifest, notion, profiles, prompt_shim, resources, stage, telemetry, tokens
 from . import items as items_mod
 from .store import Store
 
@@ -400,8 +400,35 @@ def main(argv=None):
     slp.add_argument("--no-issues", action="store_true", help="skip filing GitHub issues for DEGRADED patches")
     slp.add_argument("--dry-run", action="store_true")
     slp.add_argument("--json", action="store_true")
+    for parser in (ls, lc, au, slp):
+        parser.add_argument("--background", action="store_true", help="queue optional work during memory pressure; foreground is always allowed")
+    rs = sub.add_parser("resources", help="bounded memory diagnostics, deferred work, and safe scratch storage")
+    rs_sub = rs.add_subparsers(dest="resources_cmd", required=True)
+    rs_status = rs_sub.add_parser("status")
+    rs_status.add_argument("--kernel", action="store_true", help="include recent kernel warnings (2s timeout; no sudo)")
+    rs_resume = rs_sub.add_parser("resume", help="retry at most one queued optional job")
+    rs_resume.add_argument("--force", action="store_true", help="explicitly bypass pressure and retry backoff")
+    rs_sub.add_parser("cleanup", help="remove old, unlocked owned scratch artifacts")
     args = ap.parse_args(argv)
     cfg = config.load()
+    if getattr(args, "background", False):
+        raw = list(sys.argv[1:] if argv is None else argv)
+        raw = [a for a in raw if not (a.startswith("--") and "--background".startswith(a))]
+        result = resources.run_optional(cfg, raw, main)
+        print(json.dumps(result), file=sys.stderr)
+        return 0
+    if args.cmd == "resources":
+        from . import safe_temp
+        if args.resources_cmd == "status":
+            result = {"sample": resources.status(cfg), "pending": resources.pending(cfg)}
+            if args.kernel:
+                result["kernel"] = resources.kernel_warnings(cfg)
+        elif args.resources_cmd == "resume":
+            result = resources.resume(cfg, main, force=args.force)
+        elif args.resources_cmd == "cleanup":
+            result = {"removed": safe_temp.cleanup(cfg)}
+        print(json.dumps(result, indent=2))
+        return 0
     if args.cmd == "ingest":
         res = run_ingest(args.url, cfg, args.dry_run, args.force, args.backend, args.prepare, args.no_notion)
     elif args.cmd == "finalize":

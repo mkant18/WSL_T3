@@ -11,7 +11,6 @@ from __future__ import annotations
 import copy
 import json
 import re
-import tempfile
 import textwrap
 import time
 from pathlib import Path
@@ -387,9 +386,10 @@ def gate_candidate(cfg: dict, candidate_yaml_text: str, corpus_path: Path | None
     bs, bt = score(base), total_tokens(base)
     out: dict[str, Any] = {"accepted": False, "reason": "", "baseline_score": bs, "candidate_score": bs,
                            "score_delta": 0.0, "tokens_before": bt, "tokens_after": bt, "candidate_review": {}}
-    with tempfile.TemporaryDirectory(prefix="shimopt-") as td:
-        cp = Path(td) / "prompt_practices.yaml"
-        cp.write_text(candidate_yaml_text, encoding="utf-8")
+    from .safe_temp import artifact
+    with artifact(cfg, budget=1024 * 1024) as scratch:
+        scratch.write(candidate_yaml_text.encode("utf-8"))
+        cp = scratch.path
         try:
             cand = shim_review.review(cfg, days=days, rules_path=cp, corpus=corpus_path)
         except Exception as e:  # noqa: BLE001 - an unloadable candidate is a rejection, not a crash

@@ -12,6 +12,67 @@ Every agent knows WSL_T3 manages its harness, and every change to that harness i
 
 **How `delusional-amplifier` raises quality.** On any plan/build/optimize request it finds the one timid axis, restates the 10x-100x version, locks 1-3 invariants and an automated gate, and only then executes (or asks "go" if blast radius is high). Phase 2 measures whether it actually helps.
 
+## Priority focus: Memory management that preserves useful work
+
+**Goal:** Keep WSL responsive during agent work and local model use without
+blocking important tasks, silently reducing model quality, or terminating active
+work to satisfy an arbitrary memory target. The first cooperative runtime
+controls are implemented; see [Resource management](RESOURCE_MANAGEMENT.md).
+
+**Incident baseline:** [2026-12-15 investigation](MEMORY_INCIDENT_2026-12-15.md).
+An interrupted diagnostic left an 18.3 GiB file in RAM-backed `/tmp`, greatly
+worsening pressure. Earlier kernel allocation failures predate that file and
+remain an open investigation. GPU execution does not eliminate system-memory
+use, and low `MemFree` alone is not a sufficient trigger for intervention.
+
+Delivery order:
+
+1. **Observe cheaply.** Extend existing diagnostics with bounded reads of
+   available memory, memory PSI, swap activity, tmpfs usage, and recent kernel
+   allocation failures. Timestamp findings and distinguish cache occupancy from
+   sustained stalls. Avoid inference, model loads, broad filesystem scans, or
+   stress tests during diagnosis. Bound sample frequency, output, and retention.
+2. **Prevent temporary-storage incidents.** Put large generated artifacts on
+   verified disk-backed storage. Check filesystem type, space and an explicit
+   size budget before writing. Clean up owned temporary files on normal exit
+   and handled signals; account for forced termination with bounded, scoped
+   stale-artifact cleanup that preserves active jobs and user files. Never
+   fill memory to reproduce a production incident.
+3. **Adapt optional work first.** Under sustained pressure, defer optional
+   audits, clustering and background maintenance; reduce their concurrency and
+   resume with backoff once pressure clears. Preserve queued work and report
+   deferrals visibly. Unload only demonstrably idle, managed models when safe;
+   do not interrupt shared or active inference. Keep user-requested foreground
+   work usable and provide an explicit way to proceed with deferred work.
+4. **Measure before enforcing limits.** Establish normal and peak footprints
+   for representative tasks before choosing thresholds. Prefer per-workload
+   soft controls; consider hard ceilings only as a documented last resort,
+   with recovery behavior, visible failures and an explicit override. Do not
+   silently shrink context, substitute models, kill sessions, or apply blanket
+   limits across WSL. Configuration changes must be reversible and must not
+   assume all GPU memory is isolated from host memory.
+
+Implemented: bounded `resources status`, pressure-aware `--background` admission
+for telemetry/clustering/audits/sleep, retained queue with backoff and visible
+resume/override, and budgeted disk scratch artifacts for shim candidate review
+and explicit kernel diagnostics. Foreground work is unchanged. Idle-model
+unloading, media-download storage guards and measured per-workload limits remain
+future work; the original allocation failure investigation stays open.
+
+Acceptance criteria:
+
+- Important foreground tasks and active inference complete under normal load;
+  optional work resumes after pressure clears without loss or endless retry.
+- Diagnostics add bounded overhead and never load a model or allocate bulk
+  memory. Tests use recorded counters and small fixtures rather than exhausting
+  the live machine.
+- Temporary-file handling covers tmpfs destinations, insufficient space,
+  interruption and stale owned artifacts without deleting active/user data.
+- Validate controls with failure logs, sustained PSI and swap activity, plus
+  task completion and latency; a reduction in memory usage alone is not success.
+- Keep the original intermittent allocation failures open until lightweight
+  observations after cleanup establish their cause and validate a mitigation.
+
 ## Phase 2: Passive Transcript Logging and Closed-Loop Harness Evaluator
 1. **Zero-token reader.** Byte-offset incremental tail of `~/.claude/projects/**/*.jsonl` (T3 Code / Claude Code) and `~/.codex/sessions/**/*.jsonl`. Offsets in `state/`; no LLM, re-runs read only new bytes.
 2. **Deterministic implicit feedback.**

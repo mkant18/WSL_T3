@@ -98,7 +98,8 @@ def test_hook_merge_status_without_manifest(sb):
     # legacy state: old-form telemetry hook + current web-fallback + prompt-shim hooks, no manifest -> ok
     settings.write_text(json.dumps({"hooks": {
         "SessionEnd": [{"hooks": [{"type": "command",
-                                   "command": "python3 -m wsl_t3.cli log sync --quiet || true"}]}],
+                                   "command": "python3 -m wsl_t3.cli log sync --quiet || true"},
+                                  {"type": "command", "command": f'[ -x "{sb.repo}/.venv/bin/python" ] && "{sb.repo}/.venv/bin/python" -I -m wsl_t3.cli resources resume || true'}]}],
         "PostToolUse": [{"matcher": "WebFetch|WebSearch",
                          "hooks": [{"type": "command", "command": "python3 ~/.local/bin/web_fallback.py"}]}],
         "UserPromptSubmit": [{"matcher": "",
@@ -112,6 +113,12 @@ def test_hook_merge_status_without_manifest(sb):
                                                      "command": f'[ -x "{sb.repo}/.venv/bin/python" ] && "{sb.repo}/.venv/bin/python" -I -m wsl_t3.cli log notice || true'}]}],
     }}))
     assert hook_rows()[0].split()[0] == "ok"
+
+    # Missing the new resume hook must warn, even if legacy telemetry is present.
+    old_settings = json.loads(settings.read_text())
+    old_settings["hooks"]["SessionEnd"][0]["hooks"].pop()
+    settings.write_text(json.dumps(old_settings))
+    assert hook_rows()[0].split()[0] == "warn"
 
     # the next install still performs the migration/adoption (install uses the strict check)
     assert "merge hooks" in sb.run("install").stdout
