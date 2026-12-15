@@ -222,3 +222,27 @@ def test_codex_merge_self_heals_when_managed_end_marker_was_deleted():
     assert "wsl-t3-memory" not in parsed_r.get("mcp_servers", {})
     assert parsed_r["profiles"]["work"]["model"] == "x"
     assert "wsl-t3 managed" not in rolled
+
+
+def test_repo_declares_codemode_bridge_with_doppler_held_token(cfg):
+    """The real harness/mcp_servers.yaml ships the Cloudflare Code Mode Worker as a stdio bridge:
+    token comes from Doppler at launch, never a literal in any host config."""
+    cfg["paths"]["mcp_servers"] = cfg["root"] / "harness" / "mcp_servers.yaml"
+    s = harness.load_mcp_servers(cfg)["codemode"]
+    assert s["command"] == "doppler"
+    assert s["args"][:6] == ["run", "-p", "local_runner", "-c", "dev_agent_claude", "--"]
+    script = s["args"][-1]
+    assert "exec mcp-remote https://codemode-mcp.michaelkantercpc.workers.dev/mcp" in script
+    assert "--transport http-only" in script and "${CODEMODE_MCP_TOKEN}" in script
+    assert not any(len(a) >= 64 and all(c in "0123456789abcdef" for c in a) for a in s["args"])  # no hex token literal
+    assert set(s["hosts"]) == set(harness.MCP_HOSTS)
+    entry = harness._mcp_entry_for_host(s, "claude")
+    assert entry["type"] == "stdio" and entry["command"] == "doppler"
+
+
+def test_codemode_instruction_routes_tools_and_stays_small():
+    from wsl_t3 import tokens
+    text = (Path(__file__).resolve().parents[1] / "harness" / "instructions" / "codemode.md").read_text()
+    for needle in ("mcp__codemode__code", "ctx_batch_execute", "mcp__web__fetch"):
+        assert needle in text
+    assert tokens.count(text) <= 150
