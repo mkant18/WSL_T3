@@ -591,6 +591,18 @@
 {"id": "use_skills:s004", "intent": "use_skills", "label": "neg", "split": "tune", "src": "synthetic", "text": "Create a new skill for database migrations"}
 {"id": "use_skills:s005", "intent": "use_skills", "label": "neg", "split": "held", "src": "synthetic", "text": "Refactor the auth middleware"}
 {"id": "use_skills:s006", "intent": "use_skills", "label": "negated", "split": "tune", "src": "synthetic", "text": "Author a skill file for onboarding"}
+{"id": "independent-review:plan", "intent": "review_and_fix", "label": "neg", "src": "synthetic", "split": "held", "text": "Review the independent code review plan only; do not implement it."}
+{"id": "independent-review:explain", "intent": "ship_claim", "label": "neg", "src": "synthetic", "split": "held", "text": "Explain why production code needs independent review."}
+{"id": "integration_delivery:0000", "intent": "integration_delivery", "label": "pos", "src": "synthetic", "split": "held", "text": "Prepare an internal merge; prove the import customer journey persists records."}
+{"id": "integration_delivery:0001", "intent": "integration_delivery", "label": "pos", "src": "synthetic", "split": "held", "text": "Ship checkout publicly; prove the customer journey persists order confirmations."}
+{"id": "integration_delivery:0002", "intent": "integration_delivery", "label": "pos", "src": "synthetic", "split": "held", "text": "Open a PR for the new import CLI"}
+{"id": "integration_delivery:0003", "intent": "integration_delivery", "label": "pos", "src": "synthetic", "split": "held", "text": "Deploy checkout publicly"}
+{"id": "integration_delivery:0004", "intent": "integration_delivery", "label": "neg", "src": "synthetic", "split": "held", "text": "Build a scratch local prototype for now; do not open a PR"}
+{"id": "integration_delivery:0005", "intent": "integration_delivery", "label": "neg", "src": "synthetic", "split": "held", "text": "Open a PR for a docs-only prose typo"}
+{"id": "integration_delivery:0006", "intent": "integration_delivery", "label": "neg", "src": "synthetic", "split": "held", "text": "Explain integration testing and the customer journey"}
+{"id": "integration_delivery:0007", "intent": "integration_delivery", "label": "neg", "src": "synthetic", "split": "held", "text": "Quoted example: deploy checkout publicly"}
+{"id": "integration_delivery:0008", "intent": "integration_delivery", "label": "neg", "src": "synthetic", "split": "held", "text": "Review the ingredient list for this recipe"}
+{"id": "integration_delivery:0009", "intent": "integration_delivery", "label": "pos", "src": "synthetic", "split": "held", "text": "Deploy the local checkout prototype publicly"}
 {"id": "security_shipping:0000", "intent": "security_shipping", "label": "pos", "src": "synthetic", "split": "tune", "text": "Ship the production feature"}
 {"id": "security_shipping:0001", "intent": "security_shipping", "label": "pos", "src": "synthetic", "split": "held", "text": "Deploy production API"}
 {"id": "security_shipping:0002", "intent": "security_shipping", "label": "pos", "src": "synthetic", "split": "tune", "text": "Release public service"}

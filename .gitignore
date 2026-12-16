@@ -5,3 +5,5 @@ __pycache__/
 state/
 staged/
 .pytest_cache/
+
+.evidence/

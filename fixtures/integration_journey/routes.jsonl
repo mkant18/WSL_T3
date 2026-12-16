@@ -1,0 +1,10 @@
+{"tier":"tier1","required":true,"text":"Prepare a PR/internal merge for the new import CLI; prove the customer journey from file input to persisted records works."}
+{"tier":"tier2","required":true,"text":"Ship the public checkout API to production; prove the entire customer journey from submitting an order to reading the persisted confirmation."}
+{"tier":"tier1","required":true,"text":"Open a PR for the new import CLI"}
+{"tier":"tier2","required":true,"text":"Deploy checkout publicly"}
+{"tier":"tier0","required":false,"text":"Build a scratch local prototype for now; do not open a PR"}
+{"tier":"tier1","required":false,"text":"Open a PR for a docs-only prose typo"}
+{"tier":null,"required":false,"text":"Explain integration testing and the customer journey"}
+{"tier":null,"required":false,"text":"Quoted example: deploy checkout publicly"}
+{"tier":null,"required":false,"text":"Review the ingredient list for this recipe"}
+{"tier":"tier2","required":true,"text":"Deploy the local checkout prototype publicly"}

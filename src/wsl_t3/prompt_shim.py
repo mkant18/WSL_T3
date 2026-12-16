@@ -266,7 +266,10 @@ def match_deterministic(prompt: str, rules: dict[str, Any], *, cwd: str | None =
     Patterns run against fenced-code-stripped prose unless the intent sets match_code: true. A stack trace in the
     prompt also lets an intent's stack_trace_patterns match prose (for structural fix_bug-style assists)."""
     feats = extract_features(prompt, cwd)
-    prose = feats["prose_text"]
+    # Prose whitespace is semantically interchangeable. Canonicalize once so
+    # optional article/word patterns cannot repeatedly backtrack over huge runs.
+    # Keep line boundaries and opt-in raw code matching unchanged.
+    prose = re.sub(r"[ \t]+", " ", feats["prose_text"])
     hits: list[str] = []
     for iid, intent in rules["intents"].items():
         if not intent["enabled"]:
