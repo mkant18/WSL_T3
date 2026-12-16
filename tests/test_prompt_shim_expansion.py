@@ -247,7 +247,7 @@ def test_match_deterministic_cwd_is_optional_and_backward_compatible():
 
 NEW_INTENTS = {"ui_change", "refactor_arch", "triage_issues", "session_handoff", "explain_or_learn",
                "author_agent_docs", "ops_wizard", "use_library_api"}
-GATED_INTENTS = {"create_plan", "create_prompt", "use_skills", "build_feature", "fix_bug", "optimize", "ship_claim",
+GATED_INTENTS = {"security_shipping", "create_plan", "create_prompt", "use_skills", "build_feature", "fix_bug", "optimize", "ship_claim",
                  "review_and_fix", "ship_git"} | NEW_INTENTS
 
 
@@ -328,8 +328,9 @@ def test_use_skills_matches_unchanged_and_is_linear_time():
     for text in ("create a skill for deploys", "use the library api"):
         assert "use_skills" not in _match(text, rules), text
     start = time.perf_counter()
-    _match("use" + " " * 20000)
-    _match("use a" + " " * 20000 + "x")
+    # Measure the regex matcher with compiled rules, excluding YAML parsing/setup.
+    _match("use" + " " * 20000, rules)
+    _match("use a" + " " * 20000 + "x", rules)
     assert time.perf_counter() - start < 0.2
 
 
