@@ -33,9 +33,9 @@ practices:
     priority: 85
     title: Lauren Tan Verification
     instruction: >-
-      Require a scripted, runnable end-to-end loop on the real surface with
-      durable proof (logs/screenshots/state), isolated side effects, teardown;
-      encode recurring failures as deterministic checks.
+      Require real journey assertions, commands/results and teardown for tier1
+      PR/merge or tier2 shipping/exposed. tier0 scratch/local needs no integration
+      tests; prose-only docs may skip with reason.
     opt_out_patterns:
       - '\b(no|skip|without|omit|drop|don''?t\s+(?:include|add|want|need|use)|do\s+not\s+(?:include|add|want|need|use))\s+(?:lauren\s+tan\s+)?verif(y|ication)\b'
 
@@ -190,6 +190,25 @@ intents:
     practices:
       - delusional_amplifier
       - lauren_tan_verification
+
+  integration_delivery:
+    enabled: true
+    description: >-
+      The user wants integration/customer-journey proof or delivery of behavior
+      changes through a PR/internal merge or public/production release.
+    match_patterns:
+      - '\b(?:prepare|open|create|submit|raise)\s+(?:a\s+|the\s+)?(?:pr|pull\s+request|internal\s+merge)\b'
+      - '\bmerge\b[^.!?\n]{0,50}\b(?:fix|feature|internally|internal)\b'
+      - '\b(?:ship|deploy|release)\b[^.!?\n]{0,60}\b(?:production|public(?:ly)?|api|checkout|customer|feature|app)\b'
+      - '\b(?:prove|verify|test)\b[^.!?\n]{0,70}\b(?:customer\s+journey|end[- ]to[- ]end|integration\s+tests?)\b'
+    exclude_patterns:
+      - '^\s*(?:explain|what|why|how|describe|tell\s+me)\b'
+      - '\b(?:docs?[- ]only|prose[- ]only|docs?\s+typo)\b'
+      - '^\s*(?:quote|quoted|historical|example)\b'
+      - '\b(?:don''?t|do\s+not|skip|without)\s+(?:ship|deploy|release|open|create|merge|test|verify)\b'
+      - '^(?!.*\b(?:ship|deploy|production|public(?:ly)?|open\s+(?:a\s+)?pr)\b).*\b(?:scratch|for[- ]now|local\s+prototype)\b'
+    practices: [lauren_tan_verification]
+    skill_hints: [integration-journey]
 
   create_plan:
     enabled: true
