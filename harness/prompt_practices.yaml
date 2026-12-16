@@ -17,6 +17,15 @@ settings:
     cache_ttl_sec: 7200    # L2 SQLite cache TTL (0 disables L2 cache)
 
 practices:
+  security_evidence:
+    enabled: true
+    priority: 96
+    title: Security Evidence
+    instruction: >-
+      Run wsl-t3 security assess for lifecycle/diff risk.
+      tier2 needs independent security evidence; route sanitized metadata.
+      Missing/stale checks never pass; preserve sibling reviews/tests.
+
   delusional_amplifier:
     enabled: true
     priority: 88   # 10x ambition/leverage on design; ponytail_default keeps execution to the minimum complete diff
@@ -168,6 +177,16 @@ practices:
       - '(?:^|[\\\\/])wsl_t3(?:$|[\\\\/-])'
 
 intents:
+  security_shipping:
+    enabled: true
+    description: >-
+      Shipping or deploying production features, exposing public APIs, or an explicit security audit;
+      full security review is tier2. Exclude scratch/local/for-now, quoted examples and documentation.
+    match_patterns:
+      - '\b(?:ship(?:ping)?|release|deploy(?:ing)?|expos(?:e|ing)|security\s+(?:review|audit)|vulnerability\s+audit)\b'
+    practices: [security_evidence]
+    skill_hints: [musketeer-security-review]
+
   create_prompt:
     enabled: true
     description: >-

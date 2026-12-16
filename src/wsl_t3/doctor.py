@@ -410,6 +410,9 @@ def checks(cfg, offline=False):
         except Exception as e:  # a stack check must never crash doctor
             ok, detail = False, f"check error: {str(e)[:100]}"
         add(name, ok, detail, warn=True)
+    from . import security_review
+    ok, detail = security_review.diagnostics(cfg["root"])
+    add("security review", ok, detail, warn=True)
     # Managed MCP servers (context7 included) are checked from harness/mcp_servers.yaml, so a disabled or host-restricted declaration is honored.
     for sid, spec in harness.load_mcp_servers(cfg).items():
         try:

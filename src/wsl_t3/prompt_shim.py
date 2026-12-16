@@ -274,6 +274,10 @@ def match_deterministic(prompt: str, rules: dict[str, Any], *, cwd: str | None =
     for iid, intent in rules["intents"].items():
         if not intent["enabled"]:
             continue
+        if iid == "security_shipping":
+            from .security_review import lifecycle
+            if not lifecycle(prose)["full_review_required"]:
+                continue
         scope = prompt if intent.get("match_code") else prose
         trace = feats["has_stack_trace"] and any(rx.search(prose) for rx in intent.get("stack_trace_re", []))
         if not (trace or any(rx.search(scope) for rx in intent["match_re"])):
@@ -835,6 +839,11 @@ def evaluate(
         else {"intents": [], "probs": {}, "cache": "skipped", "degraded": False, "called": False, "reason": "l1_sufficient"}
     )
     l2_intents = [iid for iid in jev_res["intents"] if iid not in l1_intents]
+    # Semantic classification must not turn scratch/docs/quoted mentions into full security reviews.
+    from .security_review import lifecycle
+    security_lifecycle = lifecycle(text)
+    if not security_lifecycle["full_review_required"]:
+        l2_intents = [i for i in l2_intents if i != "security_shipping"]
     all_intents = l1_intents + l2_intents
 
     always_on = [

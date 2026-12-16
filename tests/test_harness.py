@@ -280,3 +280,17 @@ def test_fetch_mattpocock_never_copies_content_through_symlinks(sb, tmp_path):
     cache = sb.repo / "state/mattpocock_skills"
     leaked = [p for p in cache.rglob("*") if p.is_file() and "TOP-SECRET" in p.read_text(errors="ignore")]
     assert leaked == []
+
+
+def test_security_skill_apply_is_isolated(sb):
+    staged = sb.repo / 'staged/2026-12-16-musketeer-security-review'
+    staged.mkdir()
+    (staged / 'SKILL.draft.md').write_text((SRC / 'skills/musketeer-security-review/SKILL.md').read_text())
+    shutil.rmtree(sb.repo / 'skills/musketeer-security-review')
+    sb.git('add', '-A'); sb.git('commit', '-qm', 'before security skill')
+    before = sb.git('rev-parse', 'main')
+    sb.run('apply', 'musketeer-security-review', '--local-only',
+           WSL_T3_VERIFY_CMD='test -f skills/musketeer-security-review/SKILL.md')
+    assert sb.git('rev-parse', 'main') == before
+    assert sb.git('branch', '--show-current') == 'main'
+    assert not (sb.repo / 'skills/musketeer-security-review').exists()

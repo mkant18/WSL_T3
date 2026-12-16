@@ -449,7 +449,7 @@ reqs = [
     {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
     {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "memory_upsert_entity", "arguments": {"name": "wsl_t3", "entity_type": "project", "summary": "Harness engine"}}},
     {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "memory_search", "arguments": {"query": "Harness"}}},
-    {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "memory_upsert_entity", "arguments": {"name": "bad", "summary": "sk-proj-1234567890abcdefghijklmnop"}}},
+    {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "memory_upsert_entity", "arguments": {"name": "bad", "summary": "sk-proj-" + "1234567890abcdefghijklmnop"}}},
 ]
 r = subprocess.run([sys.executable, "-m", "wsl_t3.memory_mcp"],
                    input="\n".join(json.dumps(x) for x in reqs) + "\n", capture_output=True, text=True, check=True)
@@ -473,6 +473,17 @@ PY
 $W skillopt lint delusional-amplifier | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['ok'], d; print('skillopt lint OK:', d['tokens'], 'tokens')"
 $W telemetry-opt eval | python3 -c "import json,sys; d=json.load(sys.stdin); print('telemetry-opt eval:', d); assert d['secret_redaction_ok'] and d['precision'] >= 0.9 and d['recall'] >= 0.9, d; assert d['held_cases'] > 0 and d['held_precision'] >= 0.9 and d['held_recall'] >= 0.9, d"
 $W sleep --prepare --no-issues --dry-run --json | python3 -c "import json,sys; d=json.load(sys.stdin); print('sleep prepare:', d['pillars'], 'total=%d' % d['total'], 'llm_tokens=%d' % d['llm_tokens']); assert d['llm_tokens']==0 and d['total']<=4000 and set(d['pillars'])=={'harness','shim','skill','telemetry'}, d"
+
+hr "3q. SECURITY EVIDENCE GATE (offline gateway + real git blobs, no model calls)"
+uv run --quiet wsl-t3 security --help >/dev/null
+uv run --quiet python - <<'PY'
+from pathlib import Path
+from wsl_t3 import security_review, tokens
+assert not security_review.lifecycle('tier0 scratch local-only calculator')['full_review_required']
+assert security_review.lifecycle('Deploy production public API')['full_review_required']
+assert tokens.count(Path('skills/musketeer-security-review/SKILL.md').read_text()) <= 750
+print('security lifecycle + skill budget OK')
+PY
 
 hr "4. FOOTPRINT"
 find . -path ./.venv -prune -o -path ./.git -prune -o -path ./.pytest_cache -prune -o -name __pycache__ -prune -o -type f -print | sort

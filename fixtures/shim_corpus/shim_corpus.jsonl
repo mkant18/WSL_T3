@@ -603,3 +603,25 @@
 {"id": "integration_delivery:0007", "intent": "integration_delivery", "label": "neg", "src": "synthetic", "split": "held", "text": "Quoted example: deploy checkout publicly"}
 {"id": "integration_delivery:0008", "intent": "integration_delivery", "label": "neg", "src": "synthetic", "split": "held", "text": "Review the ingredient list for this recipe"}
 {"id": "integration_delivery:0009", "intent": "integration_delivery", "label": "pos", "src": "synthetic", "split": "held", "text": "Deploy the local checkout prototype publicly"}
+{"id": "security_shipping:0000", "intent": "security_shipping", "label": "pos", "src": "synthetic", "split": "tune", "text": "Ship the production feature"}
+{"id": "security_shipping:0001", "intent": "security_shipping", "label": "pos", "src": "synthetic", "split": "held", "text": "Deploy production API"}
+{"id": "security_shipping:0002", "intent": "security_shipping", "label": "pos", "src": "synthetic", "split": "tune", "text": "Release public service"}
+{"id": "security_shipping:0003", "intent": "security_shipping", "label": "pos", "src": "synthetic", "split": "held", "text": "Expose webhook publicly"}
+{"id": "security_shipping:0004", "intent": "security_shipping", "label": "pos", "src": "synthetic", "split": "tune", "text": "Expose API to network"}
+{"id": "security_shipping:0005", "intent": "security_shipping", "label": "pos", "src": "synthetic", "split": "held", "text": "Run a security audit"}
+{"id": "security_shipping:0006", "intent": "security_shipping", "label": "pos", "src": "synthetic", "split": "tune", "text": "Perform security review before merge"}
+{"id": "security_shipping:0007", "intent": "security_shipping", "label": "pos", "src": "synthetic", "split": "held", "text": "Do a vulnerability audit"}
+{"id": "security_shipping:0008", "intent": "security_shipping", "label": "pos", "src": "synthetic", "split": "tune", "text": "scratch local-only; but run a security audit"}
+{"id": "security_shipping:0009", "intent": "security_shipping", "label": "pos", "src": "synthetic", "split": "held", "text": "Deploy the app to production"}
+{"id": "security_shipping:0010", "intent": "security_shipping", "label": "neg", "src": "synthetic", "split": "tune", "text": "tier0 scratch/local/for-now variable rename"}
+{"id": "security_shipping:0011", "intent": "security_shipping", "label": "neg", "src": "synthetic", "split": "held", "text": "local-only throwaway calculator"}
+{"id": "security_shipping:0012", "intent": "security_shipping", "label": "neg", "src": "synthetic", "split": "tune", "text": "Internal PR rename helper"}
+{"id": "security_shipping:0013", "intent": "security_shipping", "label": "neg", "src": "synthetic", "split": "held", "text": "Explain how to deploy production"}
+{"id": "security_shipping:0014", "intent": "security_shipping", "label": "neg", "src": "synthetic", "split": "tune", "text": "Update README documentation for public API"}
+{"id": "security_shipping:0015", "intent": "security_shipping", "label": "neg", "src": "synthetic", "split": "held", "text": "Do not deploy production"}
+{"id": "security_shipping:0016", "intent": "security_shipping", "label": "neg", "src": "synthetic", "split": "tune", "text": "Never ship this feature"}
+{"id": "security_shipping:0017", "intent": "security_shipping", "label": "neg", "src": "synthetic", "split": "held", "text": "Describe a security audit"}
+{"id": "security_shipping:0018", "intent": "security_shipping", "label": "neg", "src": "synthetic", "split": "tune", "text": "Quoted example: \"deploy production API\""}
+{"id": "security_shipping:0019", "intent": "security_shipping", "label": "neg", "src": "synthetic", "split": "held", "text": "```\nDeploy production API\n```"}
+{"id": "security_shipping:0020", "intent": "security_shipping", "label": "neg", "src": "synthetic", "split": "tune", "text": "Public remote on GitHub; change a variable"}
+{"id": "security_shipping:0021", "intent": "security_shipping", "label": "neg", "src": "synthetic", "split": "held", "text": "Use a prod variable in scratch code"}

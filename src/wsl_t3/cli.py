@@ -422,6 +422,25 @@ def main(argv=None):
     rs_resume = rs_sub.add_parser("resume", help="retry at most one queued optional job")
     rs_resume.add_argument("--force", action="store_true", help="explicitly bypass pressure and retry backoff")
     rs_sub.add_parser("cleanup", help="remove old, unlocked owned scratch artifacts")
+    sec = sub.add_parser("security", help="local, diff-bound security checks (no model calls)")
+    sec_sub = sec.add_subparsers(dest="security_cmd", required=True)
+    for command in ("assess", "check", "validate"):
+        parser = sec_sub.add_parser(command)
+        parser.add_argument("--repo", type=Path, default=Path.cwd())
+        parser.add_argument("--base", default="HEAD")
+        parser.add_argument("--head", default=None, help="committed target; otherwise working tree")
+        parser.add_argument("--staged", action="store_true", help="scan index blobs, not working files")
+        parser.add_argument("--task", default="")
+        parser.add_argument("--tier", choices=("tier0", "tier1", "tier2"))
+        parser.add_argument("--audit", action="store_true", help="allow existing native dependency auditor/network, never install")
+        if command == "check":
+            parser.add_argument("--deterministic-only", action="store_true",
+                                help="CI lightweight gate; missing LLM review remains incomplete in output")
+        if command == "assess":
+            parser.add_argument("--packet", action="store_true", help="include bounded sanitized review context")
+        if command == "validate":
+            parser.add_argument("report", help="independent reviewer JSON")
+            parser.add_argument("--waiver", help="explicit human waiver JSON, at most 7 days")
     args = ap.parse_args(argv)
     if args.cmd == "journey":
         from . import journey
@@ -436,6 +455,24 @@ def main(argv=None):
             code, result = 2, {"status": "blocked", "error": str(e)}
         print(json.dumps(result, indent=2))
         return code
+    if args.cmd == "security":
+        from . import security_review as security
+        options = dict(task=args.task, tier=args.tier, base=args.base, head=args.head, staged=args.staged, audit=args.audit)
+        try:
+            if args.security_cmd == "validate":
+                result = security.validate(args.repo, security.load_report(args.report),
+                                           waiver=security.load_report(args.waiver) if args.waiver else None, **options)
+            else:
+                result = security.assess(args.repo, **options)
+                if args.security_cmd == "assess" and args.packet and result.get("tree_digest"):
+                    security.add_packet(args.repo, result, base=args.base, head=args.head, staged=args.staged)
+        except security.Incomplete as exc:
+            result = {"status": "incomplete", "coverage_gaps": [str(exc)]}
+        print(security.safe_json(result))
+        lightweight = (args.security_cmd == "check" and args.deterministic_only and
+                       result.get("tree_digest") and result["status"] != "blocked" and
+                       set(result.get("coverage_gaps", [])) <= {"independent-security-review-required", "dependency-audit-unavailable"})
+        return 0 if result["status"] in ("pass", "skipped", "waived") or args.security_cmd == "assess" or lightweight else 1
     cfg = config.load()
     if getattr(args, "background", False):
         raw = list(sys.argv[1:] if argv is None else argv)

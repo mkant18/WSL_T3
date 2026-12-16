@@ -1,0 +1,22 @@
+{"text": "Ship the production feature", "full_review": true}
+{"text": "Deploy production API", "full_review": true}
+{"text": "Release public service", "full_review": true}
+{"text": "Expose webhook publicly", "full_review": true}
+{"text": "Expose API to network", "full_review": true}
+{"text": "Run a security audit", "full_review": true}
+{"text": "Perform security review before merge", "full_review": true}
+{"text": "Do a vulnerability audit", "full_review": true}
+{"text": "scratch local-only; but run a security audit", "full_review": true}
+{"text": "Deploy the app to production", "full_review": true}
+{"text": "tier0 scratch/local/for-now variable rename", "full_review": false}
+{"text": "local-only throwaway calculator", "full_review": false}
+{"text": "Internal PR rename helper", "full_review": false}
+{"text": "Explain how to deploy production", "full_review": false}
+{"text": "Update README documentation for public API", "full_review": false}
+{"text": "Do not deploy production", "full_review": false}
+{"text": "Never ship this feature", "full_review": false}
+{"text": "Describe a security audit", "full_review": false}
+{"text": "Quoted example: \"deploy production API\"", "full_review": false}
+{"text": "```\nDeploy production API\n```", "full_review": false}
+{"text": "Public remote on GitHub; change a variable", "full_review": false}
+{"text": "Use a prod variable in scratch code", "full_review": false}

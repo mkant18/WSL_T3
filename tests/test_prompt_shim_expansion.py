@@ -247,7 +247,7 @@ def test_match_deterministic_cwd_is_optional_and_backward_compatible():
 
 NEW_INTENTS = {"ui_change", "refactor_arch", "triage_issues", "session_handoff", "explain_or_learn",
                "author_agent_docs", "ops_wizard", "use_library_api"}
-GATED_INTENTS = {"create_plan", "create_prompt", "use_skills", "build_feature", "fix_bug", "optimize", "ship_claim",
+GATED_INTENTS = {"security_shipping", "create_plan", "create_prompt", "use_skills", "build_feature", "fix_bug", "optimize", "ship_claim",
                  "review_and_fix", "ship_git", "integration_delivery"} | NEW_INTENTS
 
 

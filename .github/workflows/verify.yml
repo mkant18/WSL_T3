@@ -11,6 +11,16 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --frozen
+      - name: Lightweight security gate on the actual merge tree
+        env:
+          SECURITY_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if ! git cat-file -e "$SECURITY_BASE^{commit}" 2>/dev/null; then
+            SECURITY_BASE="$(git rev-parse HEAD^)"
+          fi
+          uv run --quiet wsl-t3 security check --repo . --base "$SECURITY_BASE" --head HEAD --tier tier1 --deterministic-only
       - run: bash scripts/verify.sh   # fixtures + offline: no GPU, cookies, Notion or Doppler
