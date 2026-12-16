@@ -591,3 +591,5 @@
 {"id": "use_skills:s004", "intent": "use_skills", "label": "neg", "split": "tune", "src": "synthetic", "text": "Create a new skill for database migrations"}
 {"id": "use_skills:s005", "intent": "use_skills", "label": "neg", "split": "held", "src": "synthetic", "text": "Refactor the auth middleware"}
 {"id": "use_skills:s006", "intent": "use_skills", "label": "negated", "split": "tune", "src": "synthetic", "text": "Author a skill file for onboarding"}
+{"id": "independent-review:plan", "intent": "review_and_fix", "label": "neg", "src": "synthetic", "split": "held", "text": "Review the independent code review plan only; do not implement it."}
+{"id": "independent-review:explain", "intent": "ship_claim", "label": "neg", "src": "synthetic", "split": "held", "text": "Explain why production code needs independent review."}

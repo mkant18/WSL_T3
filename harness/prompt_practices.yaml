@@ -93,7 +93,7 @@ practices:
     priority: 94
     title: Honest Tests
     instruction: >-
-      Write the failing test first; confirm it fails for the right reason. Never weaken, skip, or special-case tests to pass.
+      Write failing tests first; verify the intended failure. Never weaken, skip, or special-case tests to pass.
     opt_out_patterns:
       - '\b(skip|no|without|omit)\s+(?:the\s+)?(?:tests?|tdd)\b'
 
@@ -121,9 +121,9 @@ practices:
     priority: 84
     title: Fresh-Context Review
     instruction: >-
-      Review in fresh-context sub-agents: one checks spec-match, another repo standards. Report findings separately.
+      Before finishing code, use one clean-context reviewer with spec and frozen diff only; record findings. Honor skips; never self-approve.
     opt_out_patterns:
-      - '\b(?:no|skip|without)\s+(?:the\s+)?(?:sub-?agents?|second\s+opinion)\b'
+      - '\b(?:no|skip|without)\s+(?:the\s+)?(?:agents?|sub-?agents?|second\s+opinion|(?:independent\s+)?review)\b'
 
   pr_evidence:
     enabled: true
@@ -248,7 +248,7 @@ intents:
       - delusional_amplifier
       - tests_not_gamed
       - prove_it_works
-    skill_hints: [grill-me, grill-with-docs, tdd, implement, implement-spec, prototype]
+    skill_hints: [independent-code-review, grill-me, grill-with-docs, tdd, implement, implement-spec, prototype]
 
   fix_bug:
     enabled: true
@@ -268,7 +268,7 @@ intents:
     practices:
       - repro_first
       - tests_not_gamed
-    skill_hints: [diagnosing-bugs, tdd]
+    skill_hints: [independent-code-review, diagnosing-bugs, tdd]
 
   optimize:
     enabled: true
@@ -308,7 +308,9 @@ intents:
       - '\b(?:don''?t|do\s+not|never|no\s+need\s+to|not\s+need\s+to|shouldn''?t|should\s+not)\s+(?:\w+\s+){0,2}?(?:ship|merge|release|deploy|mark|call|check|verify|confirm)\b'
       - '\bjust\s+(?:explain|describe|summari[sz]e|walk\s+me|tell\s+me)\b'
     practices:
+      - fresh_context_review
       - prove_it_works
+    skill_hints: [independent-code-review]
 
   review_and_fix:
     enabled: true
@@ -327,7 +329,7 @@ intents:
     practices:
       - fresh_context_review
       - prove_it_works
-    skill_hints: [code-review]
+    skill_hints: [independent-code-review, code-review]
 
   ship_git:
     enabled: true
@@ -352,7 +354,7 @@ intents:
     practices:
       - pr_evidence
       - prove_it_works
-    skill_hints: [pr]
+    skill_hints: [independent-code-review, pr]
 
   ui_change:
     enabled: true
