@@ -227,3 +227,12 @@ def test_frozen_caller_context_is_hashed_and_bounded(repo):
     assert packet(repo, context=['caller.py'])['packet_sha256'] != p['packet_sha256']
     with pytest.raises(ValueError, match='context'):
         packet(repo, context=['../outside'])
+
+
+def test_skill_optimizer_uses_declared_review_budget():
+    from pathlib import Path
+    from wsl_t3 import skillopt
+    text = (Path(__file__).resolve().parents[1] / 'skills/independent-code-review/SKILL.md').read_text()
+    cap = skillopt.skill_token_cap({}, 'independent-code-review')
+    assert cap == 800
+    assert skillopt.lint_skill('independent-code-review', text, max_tokens=cap)['ok']
