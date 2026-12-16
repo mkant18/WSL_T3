@@ -167,7 +167,7 @@ def _open_blob(root: Path, path: str):
 
 def snapshot(root: Path, *, base='HEAD', head=None, staged=False) -> dict:
     """Read changed tracked/untracked blobs. Never follow symlinks or external diff drivers."""
-    root = Path(root).resolve()
+    root = Path(os.fsdecode(_git(Path(root).resolve(), 'rev-parse', '--show-toplevel')).rstrip('\n'))
     deadline = time.monotonic() + 2
     if staged and head:
         raise Incomplete('staged-and-head-conflict')
@@ -177,6 +177,8 @@ def snapshot(root: Path, *, base='HEAD', head=None, staged=False) -> dict:
     opts = ['--cached'] if staged else []
     diff_args = ('diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--binary', *opts, *revs, '--')
     diff = initial_diff = _git(root, *diff_args)
+    if re.search(rb'(?m)^(?:GIT binary patch|Binary files .+ differ)$', diff):
+        raise Incomplete('binary-diff-incomplete')
     names = _git(root, 'diff', '--name-only', '-z', '--no-renames', *opts, *revs, '--').split(b'\0')
     paths = [os.fsdecode(p) for p in names if p]
     untracked = set()
@@ -237,7 +239,7 @@ def snapshot(root: Path, *, base='HEAD', head=None, staged=False) -> dict:
     if not head and _git(root, *diff_args) != initial_diff:
         raise Incomplete('tree-changed-during-snapshot')
     digest.update(f'{base_sha}:{head_sha}:{staged}:{bool(head)}'.encode())
-    return {'base': base_sha, 'head': head_sha, 'tree_digest': 'sha256:' + digest.hexdigest(),
+    return {'root': str(root), 'base': base_sha, 'head': head_sha, 'tree_digest': 'sha256:' + digest.hexdigest(),
             'paths': paths, 'blobs': blobs, 'diff': diff.decode('utf-8', errors='replace')}
 
 
@@ -251,13 +253,15 @@ def assess(root: Path, *, task='', tier=None, base='HEAD', head=None, staged=Fal
     except Incomplete as e:
         result['coverage_gaps'] = [str(e)]
         return result
+    root = Path(snap['root'])
     for key in ('base', 'head', 'tree_digest'):
         result[key] = snap[key]
     relevant = [p for p in snap['paths'] if not _DOC.search(p) or _DEPENDENCY.search(p)]
     # Signals come from changed +/- lines, not unchanged context, and never from docs.
     signals = set()
+    guard_only = staged and result['tier'] == 'tier0'
     for p in relevant:
-        if staged and tier == 'tier0': continue
+        if guard_only: continue
         if _DEPENDENCY.search(p): signals.add('dependency')
         if _DEPLOY.search(p): signals.add('deploy')
     # Parse per-file hunks so a documentation example cannot escalate a code change.
@@ -279,7 +283,7 @@ def assess(root: Path, *, task='', tier=None, base='HEAD', head=None, staged=Fal
     text = '\n'.join(changed)
     if any('"' in p or '\t' in p or '\\' in p for p in relevant):
         result['coverage_gaps'].append('unusual-path-inventory-incomplete')
-    if not staged or tier != 'tier0':
+    if not guard_only:
         signals.update(name for name, rx in SIGNALS.items() if rx.search(text))
     result.update(lifecycle(task, signals=signals, explicit=tier))
     result['signals'] = sorted(signals)
@@ -301,10 +305,13 @@ def assess(root: Path, *, task='', tier=None, base='HEAD', head=None, staged=Fal
     if result['tier'] != 'tier0' and 'dependency' in signals:
         check = {'name': 'dependency-audit', 'status': 'unavailable'}
         if audit:
+            dependency_paths = {p for p in relevant if _DEPENDENCY.search(p)}
             cmd = None
-            if not staged and not head and (Path(root) / 'package-lock.json').is_file() and shutil.which('npm'):
+            if (not staged and not head and dependency_paths <= {'package.json', 'package-lock.json'} and
+                (Path(root) / 'package-lock.json').is_file() and shutil.which('npm')):
                 cmd = ['npm', 'audit', '--ignore-scripts', '--audit-level=low', '--json']
-            elif not staged and not head and shutil.which('pip-audit') and (Path(root) / 'requirements.txt').is_file():
+            elif (not staged and not head and dependency_paths <= {'requirements.txt'} and
+                  shutil.which('pip-audit') and (Path(root) / 'requirements.txt').is_file()):
                 cmd = ['pip-audit', '-r', 'requirements.txt', '--disable-pip', '--no-deps', '--strict', '--format', 'json']
             if cmd:
                 # Failures/advisories cannot be parsed safely as a clean check. Never echo output.

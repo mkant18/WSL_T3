@@ -52,6 +52,9 @@ already-installed `npm audit --ignore-scripts --json` or `pip-audit` with
 errors or advisory findings remain unavailable pending human investigation; their
 raw output is suppressed. The auditor inspects the on-disk manifest and runs only in working-tree mode;
 `--staged` and `--head` retain unavailable status rather than attest another tree.
+An audit passes only for its exact covered root manifests: npm package.json/package-lock.json,
+or pip-audit requirements.txt. Mixed ecosystems, nested manifests and other lockfiles
+remain unavailable; a clean npm audit never clears a changed Python dependency.
 
 ## Independent review
 

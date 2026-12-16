@@ -288,3 +288,51 @@ def test_doctor_tolerates_malformed_plugin_config(repo, tmp_path, settings):
     (home / '.claude/settings.json').write_text(json.dumps(settings))
     ok, detail = sec.diagnostics(repo, home=home)
     assert not ok and 'owners=0' in detail and 'unverified' in detail
+
+
+def test_subdirectory_invocation_cannot_bypass_credentials(repo):
+    nested = repo / 'src'; nested.mkdir()
+    change(repo, 'value=1\n', 'src/app.py'); git(repo, 'commit', '-qm', 'nested baseline')
+    change(repo, 'ghp_' + 'Q'*30 + '\n', 'src/app.py')
+    at_root = sec.assess(repo)
+    at_nested = sec.assess(nested)
+    assert at_root['status'] == at_nested['status'] == 'blocked'
+    assert at_root['tree_digest'] == at_nested['tree_digest']
+    assert sec.assess(nested, staged=True, tier='tier0')['status'] == 'blocked'
+
+
+@pytest.mark.parametrize('dependency', ['uv.lock', 'Cargo.lock', 'nested/package.json'])
+@pytest.mark.parametrize('also_npm', [False, True])
+def test_unrelated_native_auditor_cannot_clear_other_dependency_changes(repo, monkeypatch, dependency, also_npm):
+    change(repo, '{}\n', 'package-lock.json'); git(repo, 'commit', '-qm', 'npm baseline')
+    (repo / dependency).parent.mkdir(exist_ok=True)
+    change(repo, '{}\n', dependency)
+    if also_npm:
+        change(repo, '{"version":2}\n', 'package-lock.json')
+    original = sec._run
+    def run(root, args, **kwargs):
+        if args[0] in ('npm', 'pip-audit'):
+            pytest.fail('unrelated auditor would incorrectly discharge uncovered paths')
+        return original(root, args, **kwargs)
+    monkeypatch.setattr(sec, '_run', run)
+    monkeypatch.setattr(sec.shutil, 'which', lambda _: '/fake/auditor')
+    r = sec.assess(repo, audit=True)
+    assert r['status'] == 'incomplete' and 'dependency-audit-unavailable' in r['coverage_gaps']
+
+
+@pytest.mark.parametrize('deleted', [False, True])
+def test_git_attributes_cannot_hide_risk_as_binary_diff(repo, deleted):
+    change(repo, 'app.py -diff\n', '.gitattributes'); git(repo, 'commit', '-qm', 'attributes baseline')
+    if deleted:
+        (repo / 'app.py').unlink()
+    else:
+        change(repo, '@app.get("/public")\n')
+    r = sec.assess(repo, tier='tier1')
+    assert r['status'] == 'incomplete' and r['coverage_gaps'] == ['binary-diff-incomplete']
+
+
+def test_explicit_audit_overrides_staged_tier0_guard_only(repo):
+    change(repo, '{}\n', 'package.json')
+    r = sec.assess(repo, staged=True, tier='tier0', task='Run a security audit')
+    assert r['tier'] == 'tier2' and r['status'] == 'incomplete'
+    assert 'dependency-audit-unavailable' in r['coverage_gaps']
