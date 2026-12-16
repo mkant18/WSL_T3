@@ -3,6 +3,7 @@ import argparse
 import contextlib
 import datetime
 import json
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -212,6 +213,18 @@ def cmd_finalize(args, cfg):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="wsl-t3", description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    j = sub.add_parser("journey", help="opt-in real journey evidence capture and freshness check")
+    js = j.add_subparsers(dest="journey_cmd", required=True)
+    jr = js.add_parser("run", help="capture one real argv execution; never evaluates a shell")
+    jr.add_argument("--contract", required=True)
+    jr.add_argument("--receipt", required=True)
+    jr.add_argument("--phase", choices=["base", "red", "sensitivity", "green"], default="green")
+    jr.add_argument("--timeout", type=float, default=300)
+    jr.add_argument("--base", default=None, help="baseline commit (new receipt: HEAD; subsequent runs: pinned base)")
+    jr.add_argument("argv", nargs=argparse.REMAINDER)
+    jc = js.add_parser("check", help="validate evidence without running commands")
+    jc.add_argument("--receipt", required=True)
+    jc.add_argument("--tier", choices=["tier1", "tier2"])
     a = sub.add_parser("ingest", help="ingest an Instagram Reel URL (or fixture://name)")
     a.add_argument("url")
     a.add_argument("--dry-run", action="store_true", help="no Notion writes; prints payload + nsb command")
@@ -410,6 +423,19 @@ def main(argv=None):
     rs_resume.add_argument("--force", action="store_true", help="explicitly bypass pressure and retry backoff")
     rs_sub.add_parser("cleanup", help="remove old, unlocked owned scratch artifacts")
     args = ap.parse_args(argv)
+    if args.cmd == "journey":
+        from . import journey
+        try:
+            if args.journey_cmd == "check":
+                code, result = journey.check(args.receipt, tier=args.tier)
+            else:
+                command = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
+                code, result = journey.run(args.receipt, args.contract, command, phase=args.phase,
+                                           timeout=args.timeout, base=args.base)
+        except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as e:
+            code, result = 2, {"status": "blocked", "error": str(e)}
+        print(json.dumps(result, indent=2))
+        return code
     cfg = config.load()
     if getattr(args, "background", False):
         raw = list(sys.argv[1:] if argv is None else argv)

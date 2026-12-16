@@ -4,8 +4,12 @@ Loop safety: exits 0 at once when stop_hook_active is truthy, and overrides (exi
 (counter in $WSL_T3_STOP_VERIFY_STATE_DIR, default <tmp>/wsl_t3_stop_verify-<uid>; reset by any clean stop).
 Env: WSL_T3_STOP_VERIFY_CMD=<cmd> runs that command (timeout WSL_T3_STOP_VERIFY_TIMEOUT, default 60s) and blocks only if it fails;
 set it to ''/0/off/skip to bypass the hook. Unset = block once with a reminder to run the repo's verification.
+Opt-in: WSL_T3_JOURNEY_RECEIPT checks fresh journey evidence, even on a clean tree;
+WSL_T3_JOURNEY_TIER=tier0 bypasses this additional check (default tier1).
 Fail-open: garbage/empty stdin, non-git cwd, no modified source files, or any internal error exits 0."""
 import hashlib
+import importlib.util
+from pathlib import Path
 import json
 import os
 import re
@@ -89,6 +93,32 @@ def main():
     if not os.path.isdir(cwd):
         return 0
     state = _state_path(data, cwd)
+    receipt = os.environ.get("WSL_T3_JOURNEY_RECEIPT")
+    tier = os.environ.get("WSL_T3_JOURNEY_TIER", "tier1")
+    if receipt and tier != "tier0":
+        # Explicit opt-in: also covers clean committed and untracked changes.
+        # Read/validate only; never execute any argv found in the receipt.
+        module_path = Path(__file__).resolve().parents[2] / "src/wsl_t3/journey.py"
+        spec = importlib.util.spec_from_file_location("wsl_t3_journey_check", module_path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        receipt_path = Path(receipt)
+        if not receipt_path.is_absolute():
+            receipt_path = Path(cwd) / receipt_path
+        code, result = mod.check(receipt_path, root=cwd, tier=tier)
+        if code == 0 and cmd is None:
+            _save(state, 0)
+            return 0
+        if code != 0:
+            n = _load(state)
+            if n >= CAP:
+                return 0
+            _save(state, n + 1)
+            print("wsl-t3 stop-verify: journey evidence missing/invalid: " + result.get("error", "blocked")
+                  + ". Run wsl-t3 journey check --receipt <path>; fix evidence before claiming verified.", file=sys.stderr)
+            return 2
+        # Valid journey proof supplements an explicitly configured verification
+        # command; retain its existing source-change checks and loop cap.
     files = modified_sources(cwd)
     if not files:
         if os.path.exists(state):
