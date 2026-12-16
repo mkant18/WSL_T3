@@ -328,8 +328,9 @@ def test_use_skills_matches_unchanged_and_is_linear_time():
     for text in ("create a skill for deploys", "use the library api"):
         assert "use_skills" not in _match(text, rules), text
     start = time.perf_counter()
-    _match("use" + " " * 20000)
-    _match("use a" + " " * 20000 + "x")
+    # Benchmark matcher complexity, using the rules already loaded above.
+    _match("use" + " " * 20000, rules)
+    _match("use a" + " " * 20000 + "x", rules)
     assert time.perf_counter() - start < 0.2
 
 
@@ -723,11 +724,11 @@ def test_skill_hints_cover_all_matt_pocock_skills():
 def test_intent_skill_hint_wiring():
     rules = prompt_shim.load_rules()
     want = {
-        "fix_bug": ["diagnosing-bugs", "tdd"],
-        "build_feature": ["grill-me", "grill-with-docs", "tdd", "implement", "implement-spec", "prototype"],
+        "fix_bug": ["independent-code-review", "diagnosing-bugs", "tdd"],
+        "build_feature": ["independent-code-review", "grill-me", "grill-with-docs", "tdd", "implement", "implement-spec", "prototype"],
         "create_plan": ["grill-me", "to-spec", "to-tickets", "wayfinder", "to-questionnaire", "grilling"],
-        "review_and_fix": ["code-review"],
-        "ship_git": ["pr"],
+        "review_and_fix": ["independent-code-review", "code-review"],
+        "ship_git": ["independent-code-review", "pr"],
         "ui_change": ["prototype"],
         "refactor_arch": ["improve-codebase-architecture", "codebase-design", "domain-modeling"],
         "triage_issues": ["triage", "research"],
@@ -912,3 +913,24 @@ def test_silent_gap_does_not_credit_other_host_for_same_prompt(tmp_path):
     assert gaps["hosts"]["codex"]["expected"] == 1
     assert gaps["hosts"]["codex"]["logged"] == 0
     assert gaps["hosts"]["codex"]["missing"] == 1
+
+
+def test_independent_review_routing_and_opt_out():
+    rules = prompt_shim.load_rules()
+    for intent in ('build_feature', 'fix_bug', 'review_and_fix', 'ship_claim', 'ship_git'):
+        assert 'independent-code-review' in rules['intents'][intent]['skill_hints']
+    for text in ('Review and fix this feature; no agents',
+                 'Review and fix this feature; skip independent review',
+                 'Is this ready to ship? Do not spawn agents'):
+        result = prompt_shim.evaluate(text, rules=rules, offline=True)
+        assert 'fresh_context_review' not in result['active_practices']
+    assert 'fresh_context_review' in prompt_shim.evaluate(
+        'Is this ready to ship?', rules=rules, offline=True)['active_practices']
+    assert 'fresh_context_review' not in prompt_shim.evaluate(
+        'Explain this code', rules=rules, offline=True)['active_practices']
+
+
+def test_independent_review_skill_token_budget():
+    from pathlib import Path
+    skill = Path(__file__).resolve().parents[1] / 'skills/independent-code-review/SKILL.md'
+    assert tokens.count(skill.read_text()) <= 800

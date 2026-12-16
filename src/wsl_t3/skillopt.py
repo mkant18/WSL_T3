@@ -33,7 +33,7 @@ _STOPWORDS = frozenset({
     "help", "make", "need", "want", "using", "used", "use", "our", "all", "are", "not",
     "you", "can", "how", "what", "why", "where", "which", "does", "right", "now", "here",
 })
-SKILL_TOKEN_CAPS = {"wayfinder": 800}
+SKILL_TOKEN_CAPS = {"wayfinder": 800, "independent-code-review": 800}
 DEFAULT_CORPUS = config.ROOT / "fixtures" / "skill_corpus" / "skill_corpus.jsonl"
 
 SKILLOPT_SYSTEM = (
