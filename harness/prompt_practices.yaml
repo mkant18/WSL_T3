@@ -123,7 +123,7 @@ practices:
     instruction: >-
       Before finishing code, use one clean-context reviewer with spec and frozen diff only; record findings. Honor skips; never self-approve.
     opt_out_patterns:
-      - '\b(?:no|skip|without)\s+(?:the\s+)?(?:agents?|sub-?agents?|second\s+opinion|(?:independent\s+)?review)\b'
+      - '\b(?:no|skip|without|don''?t|do\s+not)\s+(?:(?:the|use|spawn|run)\s+)?(?:agents?|sub-?agents?|second\s+opinion|(?:independent\s+)?review)\b'
 
   pr_evidence:
     enabled: true

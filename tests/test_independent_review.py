@@ -177,6 +177,8 @@ def test_index_only_snapshot_and_empty_diff(repo):
     (repo / 'app.py').write_text('answer = 1\n')
     p = packet(repo)
     assert 'app.py' in p['paths'] and p['entries'][0]['index']
+    assert p['entries'][0]['staged'] == 'answer = 2\n'
+    assert '+answer = 2' in p['diff']
     git(repo, 'reset', '-q', 'HEAD', '--', 'app.py')
     assert not packet(repo)['complete']
 
@@ -189,3 +191,39 @@ def test_receipt_identity_cannot_be_overwritten(repo, tmp_path):
     with pytest.raises(ValueError, match='different evidence'):
         review.record(tmp_path / 'receipts', p, r, provenance())
     assert not list(path.parent.glob('.receipt-*'))
+
+
+def test_whole_serialized_packet_budget(repo):
+    import json
+    for i in range(100):
+        (repo / f'untracked-{i}.py').write_text('x = 1\n')
+    p = packet(repo, max_bytes=1000)
+    assert not p['complete']
+    assert len(json.dumps(p, sort_keys=True, ensure_ascii=True, separators=(',', ':')).encode()) <= 1000
+
+
+def test_unhashable_reviewer_enums_are_rejected(repo):
+    p = packet(repo)
+    for key in ('tier', 'status'):
+        r = receipt(p)
+        r[key] = []
+        assert review.validate(p, r, provenance())
+
+
+def test_mixed_scope_and_single_quoted_examples():
+    assert review.policy('ship API and update docs', stage='ready_for_review', changed_paths=['api.py'])['tier'] == 'tier2'
+    assert review.policy("Review an example using 'production'", stage='ready_for_review')['tier'] == 'tier0'
+    assert review.policy("local for now; don't deploy production", stage='ready_for_review')['tier'] == 'tier0'
+
+
+def test_frozen_caller_context_is_hashed_and_bounded(repo):
+    (repo / 'caller.py').write_text('from app import answer\n')
+    git(repo, 'add', 'caller.py')
+    git(repo, 'commit', '-qm', 'caller')
+    p = packet(repo, context=['caller.py'])
+    entry = next(e for e in p['entries'] if e['path'] == 'caller.py')
+    assert entry['role'] == 'context' and 'from app' in entry['after']
+    (repo / 'caller.py').write_text('from app import answer as value\n')
+    assert packet(repo, context=['caller.py'])['packet_sha256'] != p['packet_sha256']
+    with pytest.raises(ValueError, match='context'):
+        packet(repo, context=['../outside'])

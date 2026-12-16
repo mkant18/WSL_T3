@@ -19,7 +19,7 @@ repository, pin a base commit, and prepare a bounded packet:
 
 ```bash
 uv run python -m wsl_t3.independent_review --root /path/to/repo \
-  --base BASE_SHA --spec-file /path/to/spec.txt --untracked new-source.py
+  --base BASE_SHA --spec-file /path/to/spec.txt --untracked new-source.py --context caller.py
 ```
 
 Exit 0 means the packet is complete; exit 2 means omitted paths or missing spec.
@@ -27,8 +27,9 @@ The JSON captures base/target bytes, modes, index identity, spec and a packet ha
 Nonignored untracked files require individual allowlisting. Linked/binary/oversized
 and common credential paths are explicit omissions. This is a conservative filter,
 not a comprehensive secret detector: inspect the packet before sending to a model.
-Caller context outside changed files must be provided as additional objective spec
-context or reported missing by the reviewer; do not claim full coverage blindly.
+Freeze necessary tracked callers/contracts with repeatable `--context PATH`. Their
+base, index and worktree bytes are budgeted and hashed with the packet. Reviewers
+request missing context as incomplete; re-prepare rather than inspect live source.
 
 Spawn a fresh reviewer with no inherited history and only this packet. Record actual
 host session identity independently of the reviewer's returned JSON. Same-provider
@@ -40,12 +41,12 @@ The helper is Python stdlib only, with no model/API dependency:
 ```python
 from wsl_t3 import config, independent_review as review
 
-packet = review.prepare(repo, base_sha, spec, untracked=['new-source.py'])
+packet = review.prepare(repo, base_sha, spec, untracked=['new-source.py'], context=['caller.py'])
 # Host launches a fresh reviewer, obtains receipt JSON, and records provenance.
 provenance = {'author_session_id': author_id,
               'reviewer_session_id': actual_reviewer_id, 'history': 'none'}
 # Re-prepare after review; reject if files/spec changed while review ran.
-current = review.prepare(repo, base_sha, spec, untracked=['new-source.py'])
+current = review.prepare(repo, base_sha, spec, untracked=['new-source.py'], context=['caller.py'])
 errors = review.validate(current, receipt, provenance)
 if errors:
     raise ValueError(errors)

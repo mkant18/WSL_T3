@@ -328,8 +328,9 @@ def test_use_skills_matches_unchanged_and_is_linear_time():
     for text in ("create a skill for deploys", "use the library api"):
         assert "use_skills" not in _match(text, rules), text
     start = time.perf_counter()
-    _match("use" + " " * 20000)
-    _match("use a" + " " * 20000 + "x")
+    # Benchmark matcher complexity, using the rules already loaded above.
+    _match("use" + " " * 20000, rules)
+    _match("use a" + " " * 20000 + "x", rules)
     assert time.perf_counter() - start < 0.2
 
 
@@ -919,7 +920,8 @@ def test_independent_review_routing_and_opt_out():
     for intent in ('build_feature', 'fix_bug', 'review_and_fix', 'ship_claim', 'ship_git'):
         assert 'independent-code-review' in rules['intents'][intent]['skill_hints']
     for text in ('Review and fix this feature; no agents',
-                 'Review and fix this feature; skip independent review'):
+                 'Review and fix this feature; skip independent review',
+                 'Is this ready to ship? Do not spawn agents'):
         result = prompt_shim.evaluate(text, rules=rules, offline=True)
         assert 'fresh_context_review' not in result['active_practices']
     assert 'fresh_context_review' in prompt_shim.evaluate(

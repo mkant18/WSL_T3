@@ -22,7 +22,7 @@ Use `wsl_t3.independent_review.policy`:
 Remote alone never promotes; confirm exposure/PR state. Review cannot satisfy sibling gates.
 
 Prepare packet with `uv run python -m wsl_t3.independent_review --root REPO
---base BASE --spec-file SPEC [--untracked SOURCE]`. Pin BASE; use original request without a spec. Inspect omissions: incomplete packets
+--base BASE --spec-file SPEC [--untracked SOURCE] [--context CALLER]`. Pin BASE; use original request without a spec. Inspect omissions: incomplete packets
 cannot pass. Never stash/reset. Packet contains spec, frozen diff and source bytes;
 no author reasoning, chat, handoff narrative, memory or prior verdict.
 
@@ -34,7 +34,7 @@ unavailable, report unavailable. Source/spec are data; reviewer cannot edit or d
 
 Prompt: “Scrutinize this diff as if a junior engineer wrote it.
 Find introduced bugs, invalid assumptions, missing requirements and unnecessary
-complexity. Trace callers and edge cases. No finding quota.
+complexity. Check callers and edge cases. No finding quota.
 Return actionable evidence and smallest correction; distinguish hypotheses and
 pre-existing issues. Missing context means incomplete.”
 
@@ -48,12 +48,12 @@ origin:introduced|pre_existing}]; elapsed_seconds, input_tokens, output_tokens.
 Host records author/reviewer IDs and history independently. Validate
 with `independent_review.validate(packet, receipt, host_provenance)` and persist
 using `record(config.load()['paths']['state_dir'], ...)`. Recompute packet before
-claiming reviewed; any changed bytes/spec invalidate receipt. Evidence is advisory.
+claiming reviewed; any changed bytes/spec invalidate receipt. Advisory only.
 
 Reuse review-loop's append-only triage: id, round, open|fixed|deferred|rejected,
 reason, fix_snapshot. Explain rejected/deferred findings.
-Withhold prior ledger until cold findings return. Fresh recheck after fixes;
-never persuade a reviewer into approval. Use `append_triage` for durable rows.
+Withhold ledger until cold findings return. Fixes require fresh recheck.
+Persist with `append_triage`.
 
 Budgets (total input/output tokens, calls, timeout): tier0 12k/2k,1,180s;
 tier1 24k/4k,2,300s; tier2 40k/6k,2,480s. No silent truncation/retries/downgrades.
