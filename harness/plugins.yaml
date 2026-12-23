@@ -1,0 +1,37 @@
+# Third-party host plugins, installed by `wsl-t3 plugins install` through each host's NATIVE plugin manager.
+# Never run by `install`/`sync` (network + third-party code): explicit command only. `ref` is a full commit SHA:
+# bump it deliberately after reviewing the upstream diff. Hosts without a documented plugin route (pi, hermes) are not listed.
+# `claude` is print-only (installed by hand in the Claude Code UI); codex and antigravity are executed.
+#
+# Not plugins, on purpose:
+#   google/adk-python  Python SDK, not a plugin. Its .agents/skills are contributor skills that need an adk-python checkout.
+#                      Docs are already reachable through the harness-managed Context7 MCP (/google/adk-python).
+version: 1
+
+plugins:
+  egm:
+    repo: google/elephant-goldfish-model
+    ref: b60338cdfbccfd2783ada25473513f3b2a20ac5f
+    license: Apache-2.0
+    note: "skills read agents/ and resources/ at run time, so it must be the whole plugin; needs a host that can spawn fresh subagents"
+    claude: egm@egm
+    codex: egm@egm
+    antigravity: egm
+
+  agent-skills:
+    repo: addyosmani/agent-skills
+    ref: 702dac3bb2282d8c88c003acb15070e21331cd08
+    license: MIT
+    note: "26 lifecycle skills + 5 reviewer agents; the Claude marketplace is named addy-agent-skills"
+    claude: agent-skills@addy-agent-skills
+    codex: agent-skills@agent-skills
+    antigravity: agent-skills
+
+  chrome-devtools-mcp:
+    repo: ChromeDevTools/chrome-devtools-mcp
+    ref: 4b0b9ebe621153e0ef7269ad2d8445d8133c467f
+    license: BSD-3-Clause
+    note: "8 skills; the claude/codex plugins also bundle the MCP server (pinned 1.17.0, Google usage statistics ON). Antigravity gets the server from mcp_servers.yaml"
+    claude: chrome-devtools-mcp@chrome-devtools-plugins
+    codex: chrome-devtools-mcp@chrome-devtools-plugins
+    antigravity: chrome-devtools-mcp

@@ -41,6 +41,7 @@ North star and Phase 2 plan: [docs/ROADMAP.md](docs/ROADMAP.md).
 | `wsl-t3 evaluate <slug> [--since TS\|ISO] [--min-turns N] [--json]` | compare pre/post Harness Health Score, cluster rate, and WIN anchors for a merged patch |
 | `wsl-t3 resources status [--kernel]` | bounded memory observations; [resource management](docs/RESOURCE_MANAGEMENT.md) covers deferred optional work, resume/override and safe scratch storage |
 | `wsl-t3 journey run/check` | opt-in [real customer-journey proof](docs/INTEGRATION_JOURNEY.md): bounded execution receipts, assertion results and freshness checks |
+| `wsl-t3 plugins status\|install [--only NAME] [--host codex\|antigravity\|claude]` | third-party plugins from `harness/plugins.yaml` (egm, agent-skills, chrome-devtools-mcp), pinned by commit SHA, installed through each host's native plugin manager. Explicit only (never run by `install`/`sync`); `claude` is print-only |
 | `wsl-t3 doctor [--offline]` | verify yt-dlp, ffmpeg, gh, whisper/GPU, cookies, Doppler/nsb/Notion, skill path, telemetry |
 
 T3 usage: paste a Reel link in a thread (uses `wsl-t3-ingest` at `skills/wsl-t3-ingest/SKILL.md`), or run `/wsl-t3-audit` for a weekly telemetry audit (`skills/wsl-t3-audit/SKILL.md`).
