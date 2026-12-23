@@ -422,6 +422,10 @@ def main(argv=None):
     rs_resume = rs_sub.add_parser("resume", help="retry at most one queued optional job")
     rs_resume.add_argument("--force", action="store_true", help="explicitly bypass pressure and retry backoff")
     rs_sub.add_parser("cleanup", help="remove old, unlocked owned scratch artifacts")
+    pl = sub.add_parser("plugins", help="third-party host plugins from harness/plugins.yaml: status (read-only) or install via each host's native manager")
+    pl.add_argument("action", choices=["status", "install"])
+    pl.add_argument("--only", help="one plugin name")
+    pl.add_argument("--host", choices=["claude", "codex", "antigravity"])
     sec = sub.add_parser("security", help="local, diff-bound security checks (no model calls)")
     sec_sub = sec.add_subparsers(dest="security_cmd", required=True)
     for command in ("assess", "check", "validate"):
@@ -505,6 +509,14 @@ def main(argv=None):
         return 0
     elif args.cmd == "sync":
         return harness.sync(cfg)
+    elif args.cmd == "plugins":
+        from . import plugins
+        try:
+            lines = plugins.run_plugins(cfg, apply=args.action == "install", only=args.only, host=args.host)
+        except ValueError as e:
+            raise SystemExit(str(e))
+        print("\n".join(lines))
+        return 1 if any(" FAILED:" in x for x in lines) else 0
     elif args.cmd == "apply":
         return applymod.apply(cfg, args.slug, args.local_only)
     elif args.cmd == "rollback":

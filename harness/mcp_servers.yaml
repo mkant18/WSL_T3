@@ -40,3 +40,12 @@ servers:
     doppler: {project: local_runner, config: dev_agent_claude}
     t3_builtin: false
     hosts: [claude, codex, antigravity, pi, hermes]
+
+  chrome-devtools:
+    enabled: true
+    description: "Chrome DevTools MCP (global binary, npm i -g chrome-devtools-mcp, 1.17.0) for hosts with no plugin route; codex and claude get it from their plugin (plugins.yaml), so they are excluded to avoid duplicate tools"
+    command: chrome-devtools-mcp
+    args: ["--headless", "--no-usage-statistics", "--no-performance-crux"]
+    env: {CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS: "1"}
+    t3_builtin: false
+    hosts: [antigravity, pi, hermes]
