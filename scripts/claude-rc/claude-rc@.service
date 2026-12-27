@@ -1,0 +1,19 @@
+[Unit]
+Description=Claude Code Remote Control gateway (%i)
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+Environment="PATH=/home/micha/.npm-global/bin:/home/micha/.local/bin:/usr/local/bin:/usr/bin:/bin"
+ExecStart=%h/.local/libexec/claude-rc/claude-rc-run.sh %i
+Restart=always
+RestartSec=10
+TimeoutStopSec=15
+KillMode=mixed
+OOMPolicy=continue
+MemoryLow=256M
+
+[Install]
+WantedBy=default.target
