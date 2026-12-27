@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# Manage Claude Code Remote Control gateways (systemd --user template claude-rc@<name>.service).
+set -euo pipefail
+
+SELF=$(readlink -f "${BASH_SOURCE[0]}")
+RUN="$(dirname "$SELF")/claude-rc-run.sh"
+UNITS="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/claude-rc"
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/claude-rc"
+MIN_VERSION=2.1.302
+
+die() { echo "claude-rc: $*" >&2; exit 1; }
+usage() {
+  cat <<'USAGE'
+Usage: claude-rc <command>
+  enable <name> [--path <dir>]  register and start at boot (default dir: ~/dev/<name>)
+  disable <name>                stop and remove from boot
+  start|stop|restart <name>
+  status [name]                 unit, tmux session and recent log
+  attach <name>                 attach to the tmux session (detach: Ctrl-b d)
+  logs <name> [-f]
+  list                          instances, directories, state
+  doctor                        check prerequisites
+  help
+USAGE
+}
+need_name() { [[ ${1:-} =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]] || die "need an instance name (letters, digits, _ and -)"; }
+unit() { echo "claude-rc@$1.service"; }
+repo_dir() { "$RUN" --print-dir "$1"; }
+socket() { "$RUN" --print-socket "$1"; }
+
+trusted() {
+  python3 -I - "$HOME/.claude.json" "$(realpath "$1")" <<'PY'
+import json, sys
+try:
+    project = json.load(open(sys.argv[1]))["projects"][sys.argv[2]]
+except (OSError, ValueError, KeyError):
+    sys.exit(1)
+sys.exit(0 if project.get("hasTrustDialogAccepted") else 1)
+PY
+}
+
+enabled() {
+  local f
+  for f in "$UNITS"/default.target.wants/claude-rc@*.service; do
+    [[ -e $f || -L $f ]] || continue
+    f=${f##*/claude-rc@}
+    echo "${f%.service}"
+  done
+}
+
+instances() {
+  { enabled; [[ -f $CONFIG/repos.conf ]] && sed -n 's/^\([A-Za-z0-9_-]\+\)=.*/\1/p' "$CONFIG/repos.conf"; } | sort -u
+}
+
+cmd_enable() {
+  need_name "${1:-}"
+  local name=$1 path="" dir
+  shift
+  if [[ $# -gt 0 ]]; then
+    [[ $1 == --path && $# -eq 2 ]] || die "usage: claude-rc enable <name> [--path <dir>]"
+    [[ -d $2 ]] || die "directory does not exist: $2"
+    path=$(realpath "$2")
+    mkdir -p "$CONFIG"
+    touch "$CONFIG/repos.conf"
+    { grep -v "^$name=" "$CONFIG/repos.conf" || true; echo "$name=$path"; } > "$CONFIG/repos.conf.tmp"
+    mv "$CONFIG/repos.conf.tmp" "$CONFIG/repos.conf"
+  fi
+  dir=$(repo_dir "$name")
+  trusted "$dir" || echo "WARNING: $dir is not trusted by Claude Code. Run 'claude' there once and accept the trust dialog, or the gateway will fail." >&2
+  systemctl --user enable --now "$(unit "$name")"
+  [[ -z $path ]] || echo "If it was already running, apply the path with: claude-rc restart $name"
+}
+
+cmd_status() {
+  if [[ -z ${1:-} ]]; then
+    systemctl --user list-units --all --no-pager 'claude-rc@*.service' || true
+    local name
+    for name in $(instances); do
+      tmux -L "$(socket "$name")" list-sessions 2>/dev/null || true
+    done
+    return
+  fi
+  need_name "$1"
+  systemctl --user status --no-pager "$(unit "$1")" || true
+  if tmux -L "$(socket "$1")" has-session -t "=$1" 2>/dev/null; then echo "tmux session: running"; else echo "tmux session: none"; fi
+  local log="$STATE/$1.log" url
+  [[ -f $log ]] || { echo "no log yet: $log"; return; }
+  local clean
+  clean=$(tail -c 65536 "$log" | sed 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\x1b\][^\x07\x1b]*[\x07\x1b]\\\?//g' | tr '\r' '\n')
+  echo "--- $log ---"
+  tail -n 15 <<< "$clean"
+  url=$(grep -o 'https://claude\.ai/[[:alnum:]/_?=&.%-]*' <<< "$clean" | tail -n 1 || true)
+  [[ -z $url ]] || printf '\n\033[1;32mURL: %s\033[0m\n' "$url"
+}
+
+cmd_list() {
+  local name
+  printf '%-20s %-8s %-10s %s\n' NAME ENABLED STATE DIRECTORY
+  for name in $(instances); do
+    local en=no state dir
+    enabled | grep -qx "$name" && en=yes
+    state=$(systemctl --user is-active "$(unit "$name")" 2>/dev/null) || true
+    dir=$(repo_dir "$name" 2>/dev/null) || dir="(missing)"
+    printf '%-20s %-8s %-10s %s\n' "$name" "$en" "${state:-unknown}" "$dir"
+  done
+}
+
+cmd_doctor() {
+  local fail=0 version auth name dir overrides
+  ok() { echo "ok    $*"; }
+  bad() { echo "FAIL  $*"; fail=1; }
+  export PATH="$PATH:$HOME/.npm-global/bin:$HOME/.local/bin"
+
+  if command -v claude >/dev/null; then
+    version=$(claude --version 2>/dev/null | grep -o '^[0-9.]*' || true)
+    if [[ $(printf '%s\n' "$MIN_VERSION" "$version" | sort -V | head -n 1) == "$MIN_VERSION" ]]; then ok "claude $version"
+    else bad "claude '$version' is older than $MIN_VERSION"; fi
+    auth=$(claude auth status 2>/dev/null || true)
+    if python3 -I -c 'import json,sys
+d = json.loads(sys.argv[1])
+sys.exit(not (d.get("loggedIn") is True and d.get("authMethod") == "claude.ai" and d.get("apiProvider") == "firstParty"))' "$auth" 2>/dev/null
+    then ok "auth: claude.ai, first party"; else bad "claude auth status: need loggedIn, authMethod claude.ai, apiProvider firstParty"; fi
+  else
+    bad "claude not found"
+  fi
+
+  local vars='(ANTHROPIC_BASE_URL|CLAUDE_CODE_USE_(BEDROCK|VERTEX|FOUNDRY))'
+  overrides=$({ env; systemctl --user show-environment 2>/dev/null; cat "$CONFIG"/env/*.env 2>/dev/null; } |
+    grep -Eo "^(export )?$vars=.+" | sed 's/^export //; s/=.*//' | sort -u | tr '\n' ' ' || true)
+  if [[ -z $overrides ]]; then ok "no API provider overrides"; else bad "provider overrides set: $overrides"; fi
+
+  if command -v tmux >/dev/null; then ok "$(tmux -V)"; else bad "tmux not installed"; fi
+  if systemctl --user show-environment >/dev/null 2>&1; then ok "systemd --user reachable"; else bad "systemd --user unreachable"; fi
+  if [[ $(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null) == yes ]]; then ok "Linger=yes"
+  else bad "Linger is off (loginctl enable-linger)"; fi
+  if [[ -f $UNITS/claude-rc@.service ]]; then ok "unit installed"; else bad "unit missing: run scripts/claude-rc/install.sh"; fi
+  if [[ -x $HOME/.local/libexec/claude-rc/claude-rc-run.sh ]]; then ok "runner installed"; else bad "runner missing: run scripts/claude-rc/install.sh"; fi
+
+  for name in $(enabled); do
+    if ! dir=$(repo_dir "$name" 2>&1); then bad "$name: $dir"; continue; fi
+    if git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then ok "$name: $dir (git)"
+    else ok "$name: $dir (not git, spawn=same-dir)"; fi
+    if trusted "$dir"; then ok "$name: trusted"; else bad "$name: $dir not trusted (run claude there once)"; fi
+  done
+  return $fail
+}
+
+command=${1:-help}
+shift || true
+case $command in
+  enable) cmd_enable "$@" ;;
+  disable) need_name "${1:-}"; systemctl --user disable --now "$(unit "$1")" ;;
+  start|stop|restart) need_name "${1:-}"; systemctl --user "$command" "$(unit "$1")" ;;
+  status) cmd_status "$@" ;;
+  attach) need_name "${1:-}"; exec tmux -L "$(socket "$1")" attach -t "=$1" ;;
+  logs)
+    need_name "${1:-}"
+    echo "(unit messages: journalctl --user -u claude-rc@$1)" >&2
+    if [[ ${2:-} == -f ]]; then exec tail -n 200 -F "$STATE/$1.log"; fi
+    cat "$STATE/$1.log" ;;
+  list) cmd_list ;;
+  doctor) cmd_doctor ;;
+  help|-h|--help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac
